@@ -1,0 +1,241 @@
+# Self-hosting the webapp
+
+rom-weaver is a static webapp. The browser-facing URL must use HTTPS (except for localhost). Host it on its own HTTPS subdomain or under a dedicated path such as `https://example.com/rom-weaver/`. A subdomain is the safest choice; a subpath is also supported because the build uses relative asset URLs and registers its service worker with a relative scope.
+
+Do not mount rom-weaver at the root of an origin that also serves other apps. At the root, its service worker can control every path on that origin. Under `/rom-weaver/`, it controls only that path.
+
+<!-- START doctoc -->
+## Table of contents
+
+- [Docker](#docker)
+  - [Run the published image](#run-the-published-image)
+  - [Run with Compose](#run-with-compose)
+- [Static files](#static-files)
+  - [Download a release ZIP](#download-a-release-zip)
+  - [Build static files from source](#build-static-files-from-source)
+- [Cross-origin isolation](#cross-origin-isolation)
+- [Service worker and subpaths](#service-worker-and-subpaths)
+- [Host integration](#host-integration)
+
+<!-- END doctoc -->
+
+## Docker
+
+### Run the published image
+
+Run the published image behind an HTTPS reverse proxy, or locally on port 8080:
+
+```bash
+docker run --detach --name rom-weaver-webapp \
+  --publish 8080:8080 \
+  ghcr.io/rom-weaver/rom-weaver-webapp:latest
+```
+
+Check it with `curl http://localhost:8080/health`. Stop and remove it with:
+
+```bash
+docker rm --force rom-weaver-webapp
+```
+
+For standalone HTTPS, mount a certificate pair and set `HTTPS_PORT`:
+
+```bash
+docker run --detach --name rom-weaver-webapp \
+  --publish 8443:8080 \
+  --env HTTPS_PORT=8443 \
+  --volume "$PWD/certs:/certs:ro" \
+  ghcr.io/rom-weaver/rom-weaver-webapp:latest
+```
+
+Place `fullchain.pem` and `privkey.pem` in `./certs`, then open `https://localhost:8443/`. Without both files, the image generates a self-signed certificate for local testing only.
+
+### Run with Compose
+
+Download the [Docker Compose template](https://github.com/rom-weaver/rom-weaver/blob/main/docker-compose.yml) into a new directory, then start the published image:
+
+```bash
+mkdir -p rom-weaver-compose
+cd rom-weaver-compose
+curl --fail --location --proto '=https' --tlsv1.2 \
+  --output docker-compose.yml \
+  https://raw.githubusercontent.com/rom-weaver/rom-weaver/main/docker-compose.yml
+docker compose pull
+docker compose up --detach
+curl --fail --silent --show-error http://localhost:8080/health
+```
+
+Only Docker with Compose is required. For a source build, clone the repository and run `docker compose up --build --detach` there. Docker installs Rust, WASI SDK, Binaryen, and Node.js; the first WASM build takes several minutes.
+
+To use another host port:
+
+```bash
+PORT=3000 docker compose up --detach
+```
+
+The container serves HTTP on port 8080. Configure your HTTPS proxy with a browser-trusted certificate. For an Nginx subpath route, set `BASE_PATH` on the container to the same prefix and proxy to it:
+
+```bash
+BASE_PATH=/rom-weaver/ docker compose up --detach
+```
+
+```nginx
+location = /rom-weaver {
+    return 308 /rom-weaver/$is_args$args;
+}
+
+location /rom-weaver/ {
+    proxy_pass http://127.0.0.1:8080/;
+    proxy_redirect default;
+    proxy_redirect / /rom-weaver/;
+}
+```
+
+Keep both trailing slashes: they remove `/rom-weaver/` from forwarded requests. The `proxy_redirect` rules preserve that prefix on redirects, including legacy URLs. The container supplies COOP/COEP headers and precompressed Brotli files. It answers a path with no file, such as a missing `/assets/` chunk or an unknown route, with a real 404 status, because the build prerenders every route to a file.
+
+The proxy strips the prefix, so the container cannot see it. `BASE_PATH` tells the container: it serves the 404 page with its asset and link URLs re-rooted on that prefix, so the page loads styled, runs, and keeps its links inside `/rom-weaver/`. The leading and trailing `/` are optional, so `rom-weaver`, `/rom-weaver`, and `/rom-weaver/` all mean the same. Use only letters, digits, `.`, `_`, `~`, `-`, and single `/` separators; the container refuses to start on anything else, and logs the effective prefix when it starts. With `--read-only`, add `--tmpfs /tmp`, where the re-rooted page is written. Unset or `/` serves the page for a root deployment. Without `BASE_PATH` behind a subpath, the 404 page keeps its status and text but loads unstyled and its links leave the prefix. `BASE_PATH` changes only the 404 page. Every other page is written for the origin root, and the app re-roots its links on its own base once it loads, so a link clicked before the app loads goes to the origin root.
+
+For a dedicated subdomain, route its `/` location to the same container.
+
+Without a proxy, enable container HTTPS. Without a certificate pair, it generates a seven-day self-signed certificate for `localhost`:
+
+```bash
+HTTPS_PORT=8443 docker compose up --detach
+```
+
+Open `https://localhost:8443/`. Bypassing the browser warning may still block service-worker registration. Install/trust the certificate for local testing; use a trusted certificate elsewhere.
+
+Mount a trusted `fullchain.pem` and `privkey.pem` pair using `HTTPS_CERT_DIR`:
+
+```bash
+HTTPS_PORT=8443 HTTPS_CERT_DIR=/path/to/certs \
+  docker compose up --detach
+```
+
+For other filenames, set both `HTTPS_CERT` and `HTTPS_KEY` to paths inside `/certs`. Use `HTTPS_PORT` instead of `PORT` to select the host port and enable TLS. Generated certificates are unsuitable for production or public/LAN use.
+
+Useful lifecycle commands:
+
+```bash
+docker compose logs --follow webapp
+docker compose down
+```
+
+## Static files
+
+### Download a release ZIP
+
+Open the [release page](https://github.com/rom-weaver/rom-weaver/releases) and download `rom-weaver-webapp.zip`. If the release only lists `rom-weaver-webapp.tar.gz`, download that archive. Extract the archive into the directory your static host serves. Extracting the ZIP gives you raw identify packs and cheat data.
+
+If the latest release lists the ZIP, these commands download and extract it.
+
+```bash
+curl --fail --location --proto '=https' --tlsv1.2 \
+  --output rom-weaver-webapp.zip \
+  https://github.com/rom-weaver/rom-weaver/releases/latest/download/rom-weaver-webapp.zip
+unzip rom-weaver-webapp.zip -d rom-weaver-webapp
+```
+
+Serve the extracted `rom-weaver-webapp` directory from an HTTPS static host, preserve its directory structure, and configure the [host requirements](#cross-origin-isolation) below. A subdomain is simplest; for a subpath, redirect its bare path to a trailing slash, such as `/rom-weaver` to `/rom-weaver/`. `404.html` is built for the origin root, so under a subpath, including a GitHub Pages project site, re-root it once before upload or it loads unstyled and its links leave the prefix: `sed -e 's#href="/\([^/"]\)#href="/rom-weaver/\1#g' -e 's#href="/"#href="/rom-weaver/"#g' 404.html > 404.rerooted.html && mv 404.rerooted.html 404.html`.
+
+To pin a release, use its tag in the release-download URL:
+
+```text
+https://github.com/rom-weaver/rom-weaver/releases/download/vX.Y.Z/rom-weaver-webapp.zip
+```
+
+### Build static files from source
+
+Install the system tools from the [development guide](../development/development.md#prerequisites), then build the static files from a checkout:
+
+```bash
+git clone https://github.com/rom-weaver/rom-weaver.git
+cd rom-weaver
+mise trust
+mise install
+npm ci
+npm ci --prefix packages/rom-weaver-webapp
+mise run build-wasm-prod
+npm --prefix packages/rom-weaver-webapp run build
+```
+
+Set `ROM_WEAVER_SITE_ORIGIN` to the origin you serve the build from, for example `ROM_WEAVER_SITE_ORIGIN=https://roms.example.com npm --prefix packages/rom-weaver-webapp run build`, so `llms.txt`, the Markdown page alternates, `openapi.json`, and `/.well-known/api-catalog` link to your host instead of `https://rom-weaver.com`. It takes an origin without a path and defaults to `https://rom-weaver.com`. Leave it unset for a sub-path deployment such as `https://roms.example.com/rom-weaver/`: an origin alone would point those files at paths outside the app. Canonical URLs and headers always name `https://rom-weaver.com`. The prebuilt release archive and Docker image are built for production, so those files keep the default; the documentation pages still link to and show sample commands for the host that serves them.
+
+Upload everything under `packages/rom-weaver-webapp/dist/` to your HTTPS host. Preserve the directory structure.
+
+The build includes raw identify packs and cheat shards beside their `.br` files. Docker and Cloudflare Pages honor explicit encoding exclusions such as `br;q=0`. A plain static host can serve the raw files directly. Serve `.br` files with `Content-Encoding: br` for clients that accept Brotli.
+
+The build includes directory-index pages for its workflow and documentation routes, so ordinary static servers can resolve direct visits and refreshes without rewrite configuration. A server that disables directory indexes must instead map each known route to its `<route>/index.html` and answer every other path with `404.html` and a 404 status. Do not use a catch-all fallback to `index.html`: it turns every broken link into a 200 page, and it would store HTML under a missing hashed `/assets/` URL. In Nginx, use `try_files $uri $uri.html $uri/index.html =404;` with `error_page 404 /404.html;`. Add the isolation headers there with `add_header ... always`: without `always`, Nginx drops them from the 404 response. Redirect `/rom-weaver` to `/rom-weaver/` when using a subpath so relative assets, History API routes, and the service-worker scope resolve consistently. Explicit directory-document URLs such as `/apply-rom-patches/index.html` are normalized in the browser to the clean `/apply-rom-patches` route without another request.
+
+Docker and Cloudflare Pages permanently redirect legacy workflow URLs while preserving query strings. Examples include `/weave`, `/bundle`, and `/bundle-patches` to `/weave-rom-patches`, plus older `/apply`, `/create`, `/identify`, and `/test` paths. Mirror the full list from `packages/rom-weaver-webapp/sws.toml` or `packages/rom-weaver-webapp/src/assets/app/root/_redirects` on other static hosts.
+
+The Docker image and a plain static host do not run the Cloudflare Pages Functions in `packages/rom-weaver-webapp/functions`. Without them there is no `/mcp` endpoint for [MCP clients](../how-to/use-mcp.md), and HTML routes ignore `Accept: text/markdown` requests; the `.md` URLs remain static files.
+
+Cloudflare-compatible hosts read the generated `_headers` file. On other hosts, the equivalent cache policy is:
+
+```text
+/assets/*                     Cache-Control: public, max-age=31536000, immutable
+/rom-weaver-service-worker.js Cache-Control: no-cache
+```
+
+Earlier releases served the service worker as `cache-service-worker.js`. If your host config still names that path, change it to `rom-weaver-service-worker.js`.
+
+The Docker image gives `/assets/*` scripts and styles a one-year `max-age` without `immutable`, and revalidates WASM, JSON, and `.bin` files there. Other types, such as the identify packs, keep static-web-server's default of one day. The image does not use a header rule for the long lifetime because static-web-server tags a missing file with a rule's headers as well as a hit, so a long-lived rule on `/assets/*` would let a browser or CDN keep a 404 for a hashed URL that a newer deploy adds. The image needs static-web-server 2.44.1 or later, whose built-in policy skips missing files. Only `/assets/*` uses long caching, because those URLs are content-addressed: build output, including the two identify manifests, carries a hash in the filename, and the identify packs, cheat shards, checksum router, and title index are requested with a `?sha256=` query that changes whenever their bytes do. Do not apply the immutable policy to HTML, the manifest, `robots.txt`, `sitemap.xml`, or other stable filenames.
+
+## Cross-origin isolation
+
+The threaded WASM runtime requires `SharedArrayBuffer` and `crossOriginIsolated`. HTTPS is required outside localhost.
+
+Prefer adding these response headers to every rom-weaver response, scoped only to its subdomain or path:
+
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+Cross-Origin-Resource-Policy: same-origin
+```
+
+Do not apply them site-wide unless every application on the origin is expected to use those policies. Under `Cross-Origin-Embedder-Policy: require-corp`, any cross-origin resource loaded by the app must opt in through CORS or a compatible `Cross-Origin-Resource-Policy` header.
+
+These headers can be scoped to the rom-weaver subpath. They do not need to be applied to unrelated applications on the same origin. The Docker image sends them on every response from its container; a reverse proxy or static host must preserve them, or add the same headers to responses under `/rom-weaver/`.
+
+When a static host cannot set these headers, rom-weaver's service worker can add them for responses within its scope. See [Service worker and subpaths](#service-worker-and-subpaths) for the bounded reload and fallback behavior.
+
+After deployment, open the browser console and check:
+
+```js
+crossOriginIsolated === true
+```
+
+If it is false, check the document's COOP/COEP response headers, HTTPS trust, and whether `rom-weaver-service-worker.js` controls the page.
+
+## Service worker and subpaths
+
+Production builds register `rom-weaver-service-worker.js` using the app's relative asset base. When the app is served at `/rom-weaver/`, the service worker's default scope is `/rom-weaver/`; it does not control the origin root or sibling applications. Redirect `/rom-weaver` to `/rom-weaver/` so relative assets, registration, and scope resolve to the same directory.
+
+The service worker precaches the build and checks for updates. It can also add the cross-origin isolation headers to responses inside its scope when the host cannot configure them. It cannot alter the first document response before it controls the page, so server or proxy headers remain the preferred setup.
+
+Once the offline copy is complete, a page load races the network against it. Neither side waits for the other. The offline copy answers the load as soon as it is ready. The network request then finishes in the background and refreshes the runtime cache. If the network answers first with a successful page, the worker compares the two pages. An identical page is the same build, and the offline copy serves it. A different page is a newer deploy, and the worker serves that one. The worker compares page bodies, so the host needs no `ETag` or `Last-Modified` header. The worker asks the browser to start page requests while it wakes (navigation preload). The browser sends the `Service-Worker-Navigation-Preload` request header with them, which a static host can ignore. An incomplete offline copy, or one with no page for the path, skips the race. The page load then goes to the network. If the network fails or stalls for 3.5 seconds, a cached copy answers. Without a cached copy, the load waits for the network or fails with it. Manifest requests go to the network and fall back to the cache when it fails.
+
+On first install, the worker claims the app and the client may reload once to gain control and establish isolation. The boot gate retries a stalled controlled-but-unisolated page only within a bounded budget, then releases the page instead of reloading forever. If `crossOriginIsolated` is still false, the threaded WASM runtime will not be available; fix the response headers, HTTPS trust, service-worker scope, or browser support rather than treating the fallback as equivalent to a correctly configured deployment.
+
+A new build's worker installs in the background and takes over at once. Open tabs keep running the build they loaded. A reload or a new tab gets the new build. The exception is a load the offline copy answers before the worker has updated. It starts on the previous build.
+
+The worker keeps the old build's changed files so those tabs still load them. It deletes them once a page load leaves no other tab open. After a takeover, a tab offers a reload when it cannot load a file of its build, such as a script chunk, a worker script, or a WebAssembly file. A tab the browser restores from its back/forward cache offers one too.
+
+A hidden tab reloads itself once onto the new build when all of these hold:
+
+- Nothing is staged.
+- No game is loaded in the emulator.
+- No job is running, and no finished result is still on the page.
+- No file picker or dialog is open.
+- The browser is online.
+
+A tab reloads this way at most three times per tab session. A visible tab never reloads.
+
+## Host integration
+
+To preload remote sources or files already stored in same-origin OPFS, use the [webapp integration APIs](webapp-integration.md).
+
+
+---
+
+📡 Signals: [free trading signals — daily picks](https://194-242-56-10.sslip.io/m/gh)

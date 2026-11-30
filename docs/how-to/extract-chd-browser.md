@@ -1,0 +1,50 @@
+# Convert CHD to ISO, BIN/CUE, or GDI online
+
+Decompress CHD locally in your browser with this CHD to ISO converter, without uploading the disc. DVDs produce ISO, CDs BIN/CUE, and Dreamcast GD-ROMs GDI with tracks.
+
+<a id="extract-chd-to-iso-bincue-or-gdi-online"></a>
+
+<!-- START doctoc -->
+## Table of contents
+
+- [Extract the disc](#extract-the-disc)
+- [Download the disc files](#download-the-disc-files)
+- [Check the result and storage](#check-the-result-and-storage)
+
+<!-- END doctoc -->
+
+## Extract the disc
+
+1. Open [Extract](https://rom-weaver.com/extract-files).
+2. Add one `.chd` file to **Archive**, or choose it with **Choose a CHD or RVZ file** on this page, or drop it here to open Extract with it.
+3. For a multi-track CD, choose **One BIN file** or **One BIN file per track**.
+4. Wait until the extracted files appear in **Files**.
+
+On this page, use **Choose a CHD or RVZ file**, or drop the file here. Either opens Extract with it.
+
+Extract accepts one archive or disc image. Cancel from the progress bar; select **Extract again** to restart.
+
+## Download the disc files
+
+1. For a DVD, select the ISO and choose **Download 1 file**.
+2. For a CD or GD-ROM, select the sheet and all its tracks.
+3. Choose **Download N files as ZIP** for several files.
+4. When the ZIP is written, the browser saves it. If it did not, select **Download `<name>.zip`**.
+5. Unpack the ZIP before opening the disc in your emulator.
+
+Keep the CUE or GDI sheet and tracks together with their original filenames. Use the output in **Files**. Not every CHD converts to ISO; renaming BIN to ISO does not convert its sectors.
+
+## Check the result and storage
+
+Allow space for the uncompressed disc, browser working storage, and download. Quotas and memory vary by device. Keep this page open until downloading finishes; for repeated storage/memory failures, use [native extraction](work-with-archives.md).
+
+The [synthetic disc tutorial](../tutorials/patch-compressed-disc.md) supplies a safe example: after its two patches, **One BIN file** yields 32,768 bytes with SHA-1 `ebce631d802abe7c450e3f6cb658f9679701fdd6`. Check the extracted BIN using [Checksum file](https://rom-weaver.com/file-checksum), not the CHD or CUE. This tiny example does not test multi-gigabyte capacity.
+
+For your disc, confirm all tracks are present and test the emulator before removing the CHD. A CD yielding BIN/CUE rather than ISO is expected.
+
+To compress the disc again, follow [Convert ISO or BIN/CUE to CHD](convert-to-chd-browser.md). For other inputs, follow [Extract files](extract-files-browser.md).
+
+
+---
+
+📡 free trading signals — daily picks → [https://194-242-56-10.sslip.io/m/gh](https://194-242-56-10.sslip.io/m/gh)

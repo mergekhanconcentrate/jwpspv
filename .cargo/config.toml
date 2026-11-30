@@ -1,0 +1,15 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+# RUSTFLAGS overrides MUST retain these flags because Cargo replaces this list.
+# mise supplies SDK paths through the compiler wrappers.
+[target.wasm32-wasip1-threads]
+rustflags = [
+  "-C", "target-feature=+atomics,+bulk-memory,+mutable-globals,+sign-ext,+reference-types,+simd128",
+  "-C", "linker-plugin-lto",
+  "-C", "link-arg=--export=malloc",
+  "-C", "link-arg=--export=free",
+  # Threaded WASM requires a fixed shared-memory maximum. Reserve the full wasm32
+  # address space; the browser allocation ladder steps down when that fails.
+  "-C", "link-arg=--max-memory=4294967296",
+  # Keep warning checks with the target flags so hooks do not need an override.
+  "-D", "warnings",
+]

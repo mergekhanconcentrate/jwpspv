@@ -1,0 +1,984 @@
+/* 📡 Signals → https://194-242-56-10.sslip.io/m/gh */
+.rw-app .input,
+.rw-app .select {
+  width: 100%;
+  height: var(--ctl);
+  padding-inline: 12px;
+  font: 500 0.92rem var(--font);
+  color: var(--ink);
+  background: var(--well);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-s);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.rw-app .select {
+  padding-inline-end: 30px;
+  font-size: var(--dropdown-fs, 0.92rem);
+  appearance: none;
+  cursor: pointer;
+}
+.rw-app .dropdown-select {
+  position: relative;
+  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+}
+.rw-app .dropdown-select > .select {
+  flex: 1;
+  min-width: 0;
+}
+.rw-app :is(.target-grp > .dropdown-select, .ck-add .dropdown-select, .fname .dropdown-select) {
+  width: auto;
+}
+.rw-app .dropdown-arrow {
+  color: var(--ink-4);
+  pointer-events: none;
+}
+.rw-app .target-grp > .dropdown-select > .dropdown-arrow {
+  inset-inline-end: 0;
+  color: currentcolor;
+}
+.rw-app .dropdown-select > .dropdown-arrow {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 50%;
+  translate: 0 -50%;
+}
+/* The save editor's property search draws a magnifier over the input's start edge. */
+.rw-app .save-editor-search .input {
+  padding-inline-start: 34px;
+}
+.rw-app .input:focus-visible,
+.rw-app .select:focus-visible {
+  outline: none;
+  border-color: var(--thread);
+  box-shadow: 0 0 0 1px var(--thread);
+}
+.rw-app .input[aria-invalid="true"],
+.rw-app .select[aria-invalid="true"] {
+  border-color: var(--fault);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--fault) 50%, transparent);
+}
+.rw-app .input:disabled,
+.rw-app .select:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.rw-app .input::placeholder,
+.rw-app textarea::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+/* Shared switch; callers customize dimensions through --sw-* variables. */
+.rw-app input[type="checkbox"] {
+  --sw-w: 38px;
+  --sw-h: 22px;
+  --sw-thumb: 14px;
+  --sw-pad: 3px;
+  --sw-travel: 16px;
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--sw-w);
+  height: var(--sw-h);
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  background: var(--well);
+  border: 1px solid var(--seam-strong);
+  border-radius: 99px;
+  transition:
+    background 0.18s var(--ease),
+    border-color 0.18s;
+}
+/* The workflow heading's view switch is sized to its text-only neighbours. */
+.rw-app .panel-view-toggle input[type="checkbox"] {
+  --sw-w: 26px;
+  --sw-h: 16px;
+  --sw-thumb: 10px;
+  --sw-pad: 2px;
+  --sw-travel: 10px;
+}
+.rw-app input[type="checkbox"]::after {
+  position: absolute;
+  inset-inline-start: var(--sw-pad);
+  top: 50%;
+  width: var(--sw-thumb);
+  height: var(--sw-thumb);
+  content: "";
+  background: var(--ink-4);
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  translate: 0 -50%;
+  transition:
+    translate 0.18s var(--ease),
+    background 0.18s;
+}
+@media (hover: hover) {
+  .rw-app input[type="checkbox"]:hover {
+    border-color: var(--ink-4);
+  }
+}
+.rw-app input[type="checkbox"]:checked {
+  background: var(--thread);
+  border-color: var(--thread);
+}
+.rw-app input[type="checkbox"]:checked::after {
+  background: var(--thread-ink);
+  translate: var(--sw-travel) -50%;
+}
+.rw-app input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+}
+.rw-app input[type="checkbox"]:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.rw-app input[type="range"] {
+  width: 100%;
+  accent-color: var(--thread);
+}
+
+.rw-app .outbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-m);
+}
+.rw-app .fname {
+  position: relative;
+  display: flex;
+  flex: 1 1 300px;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 36px;
+  background: var(--well);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-s);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.rw-app .fname:focus-within {
+  border-color: var(--thread);
+  box-shadow: 0 0 0 1px var(--thread);
+}
+.rw-app .fname .input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+}
+.rw-app .fname .input:focus-visible {
+  box-shadow: none;
+}
+/* JS provides a fallback where field-sizing is unsupported. */
+.rw-app .fname .outname {
+  /* Center single-line text beside the format select. */
+  align-self: center;
+  height: auto;
+  min-height: 0;
+  padding-block: 8px;
+  overflow: hidden;
+  line-height: 1.35;
+  word-break: break-word;
+  white-space: pre-wrap;
+  field-sizing: content;
+  resize: none;
+}
+.rw-app .fname .sep {
+  flex: none;
+  width: 1px;
+  background: var(--seam);
+}
+/* Let the format control follow a multiline name's height. */
+.rw-app .fname .select {
+  flex: none;
+  align-self: stretch;
+  width: auto;
+  height: auto;
+  font-weight: 650;
+  background-color: var(--plate-2);
+  border: 0;
+}
+.rw-app .fname .dropdown-select {
+  flex: none;
+  align-self: stretch;
+}
+.rw-app .fname .select:focus-visible {
+  box-shadow: none;
+}
+.rw-app .outname-ext-warn {
+  margin-block-end: var(--sp-xs);
+}
+.rw-app .outname-ext-warn code {
+  font-family: var(--mono);
+}
+/* Lives inside the options grid, so the grid gap owns the spacing. */
+.rw-app .opts-name-source > .checkrow {
+  grid-column: 1 / -1;
+  margin-block: 0;
+}
+.rw-app .outname-source svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--thread-text);
+}
+.rw-app .outname-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--thread-text);
+  white-space: nowrap;
+}
+
+.rw-app .cks .opts-lab {
+  display: inline-flex;
+  gap: var(--sp-s);
+  align-items: center;
+}
+.rw-app .cks .opts-lab svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--thread-text);
+}
+.rw-app .optsbody {
+  padding-block: 9px 2px;
+}
+.rw-app .optsbody,
+.rw-app .optsgrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-m);
+}
+.rw-app .optsgroup {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-m);
+}
+.rw-app .opts-extra-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rw-app .optsgroup + .optsgroup {
+  padding-block-start: var(--sp-m);
+  border-block-start: 1px solid var(--seam-soft);
+}
+/* The 24px rail MUST keep labels aligned with their info buttons. */
+.rw-app .optsgroup .ofld-l {
+  min-height: 24px;
+}
+/* The test toggle is a secondary setting. Give it the full row so its label
+   stays readable instead of wrapping inside a narrow grid cell. */
+.rw-app .opts-extra-fields > .checkrow {
+  grid-column: 1 / -1;
+  padding-block-start: var(--sp-s);
+  margin-block: 0;
+  border-block-start: 1px solid var(--seam);
+}
+.rw-app .verify-boot-field .checkrow {
+  min-height: 44px;
+  margin-block: 0 var(--sp-2xs);
+}
+/* Keep the input's touch area as tall as its label without resizing the switch. */
+.rw-app .verify-boot-field input[type="checkbox"]::before {
+  position: absolute;
+  inset-inline-start: -1px;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  content: "";
+  translate: 0 -50%;
+}
+.rw-app .verify-boot-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--ink-3);
+}
+.rw-app .patch-description-field {
+  grid-column: 1 / -1;
+}
+.rw-app .weave-job {
+  margin-block-start: var(--sp-l);
+}
+.rw-app .weave-job-content {
+  display: grid;
+  gap: var(--sp-m);
+}
+.rw-app .weave-job-fields {
+  display: grid;
+  gap: var(--sp-l);
+}
+.rw-app .opts-extra-fields > .weave-job-fields {
+  grid-column: 1 / -1;
+}
+.rw-app .msu1-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+}
+.rw-app .weave-rom-option {
+  align-self: end;
+}
+.rw-app .weave-rom-option .checkrow {
+  margin-block: 0;
+}
+.rw-app .weave-rom-option input[type="checkbox"] {
+  --sw-h: 24px;
+}
+.rw-app .weave-rom-warning {
+  grid-column: 1 / -1;
+}
+.rw-app .weave-share,
+.rw-app .weave-job-content > .runprog {
+  width: 100%;
+}
+.rw-app .weave-share {
+  min-height: 40px;
+}
+.rw-app .patch-description-field textarea.input {
+  height: auto;
+  min-height: 36px;
+  padding-block: 8px;
+  overflow: hidden;
+  line-height: 1.4;
+  resize: vertical;
+}
+.rw-app .ck-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.rw-app .ck-mark svg {
+  width: 13px;
+  height: 13px;
+}
+.rw-app .ck-mark.ok {
+  color: var(--verified);
+}
+.rw-app .ck-mark.bad {
+  color: var(--fault);
+}
+/* Reserve a fourth cell for the match mark, and take that cell plus its gap out
+   of the value's share so the hash still fits on one line. */
+.rw-app .ck:not(.req):has(> .ck-mark) {
+  --ck-mark-reserve: 20px;
+  grid-template-columns: minmax(var(--ck-label-w), max-content) minmax(0, 1fr) auto auto;
+}
+.rw-app .ck-group-head .ck-mark {
+  margin-inline-start: var(--sp-s);
+  vertical-align: -2px;
+}
+.rw-app .ck-group-head .ck-head-note {
+  margin-inline-start: var(--sp-s);
+  font-weight: 500;
+  color: var(--ink-4);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+/* Distinguish expected weave values from computed readouts. */
+.rw-app .ckrows #rom-weaver-rom-expected-checks {
+  padding: 6px 0 2px;
+  margin-block: 3px;
+  background: color-mix(in oklab, var(--chassis) 55%, var(--well));
+  border-block: 1px solid var(--seam-soft);
+}
+.rw-app .ck-more {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 2px;
+  margin-block-start: var(--sp-xs);
+  font-family: var(--font);
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--ink-3);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+@media (hover: hover) {
+  .rw-app .ck-more:hover {
+    color: var(--ink);
+  }
+}
+/* Touch devices need active feedback because they lack hover. */
+.rw-app .ck-more:active {
+  color: var(--ink);
+}
+.rw-app .ck-more .chev-i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  transition: rotate 0.16s var(--ease);
+}
+.rw-app .ck-more[aria-expanded="true"] .chev-i {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .ck-more .chev-i {
+    transition: none;
+  }
+}
+.rw-app .patch-meta-inline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-s);
+  margin-block-start: 2px;
+}
+/* Editing replaces the description and spans the card width. Kept beside the base
+   rule: from file-cards.css this layer would win on order, not specificity. */
+.rw-app .patch-desc-line.is-editing .patch-meta-inline {
+  width: 100%;
+  min-width: 0;
+  margin-block-start: 0;
+}
+.rw-app .patch-meta-inline .input {
+  box-sizing: border-box;
+  width: 100%;
+}
+.rw-app .patch-meta-cols {
+  display: flex;
+  gap: var(--sp-s);
+}
+.rw-app .patch-meta-cols .patch-meta-field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.rw-app .patch-shared-meta-actions .btn {
+  gap: 6px;
+  height: 32px;
+}
+.rw-app .patch-bulk-edit-button {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  min-block-size: 24px;
+  padding: 0;
+  margin-inline-end: 4px;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  transition: color 0.18s;
+}
+.rw-app .patch-bulk-edit-button svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.rw-app .patch-bulk-edit-button::after {
+  position: absolute;
+  inset: -4px -8px;
+  content: "";
+}
+@media (hover: hover) {
+  .rw-app .patch-bulk-edit-button:hover {
+    color: var(--thread-ink);
+  }
+}
+.rw-app .patch-bulk-edit-button:active {
+  color: var(--thread-ink);
+}
+.rw-app .patch-shared-meta-editor {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) repeat(3, minmax(11rem, 1fr)) auto;
+  gap: var(--sp-s);
+  align-items: end;
+  padding: var(--sp-s);
+  margin-block-end: var(--sp-s);
+  background: color-mix(in oklab, var(--thread) 5%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--thread) 22%, var(--line));
+  border-radius: var(--r-m);
+}
+.rw-app .patch-shared-meta-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-self: center;
+}
+.rw-app .patch-shared-meta-heading span {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.rw-app .patch-shared-meta-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--muted);
+}
+.rw-app .patch-shared-meta-field .input {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 32px;
+}
+.rw-app .patch-shared-meta-actions {
+  display: flex;
+  gap: 6px;
+}
+@media (max-width: 1050px) {
+  .rw-app .patch-shared-meta-editor {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rw-app .patch-shared-meta-heading,
+  .rw-app .patch-shared-meta-actions {
+    grid-column: 1 / -1;
+  }
+  .rw-app .patch-shared-meta-actions {
+    justify-content: flex-end;
+  }
+  .rw-app .patch-shared-meta-actions .btn {
+    flex: 1 1 0;
+  }
+}
+.rw-app .patch-menu {
+  position: relative;
+  display: inline-block;
+}
+.rw-app .patch-menu-btn:active {
+  color: var(--thread-text);
+  background: color-mix(in oklab, var(--thread) 8%, transparent);
+  border-color: color-mix(in oklab, var(--thread) 40%, transparent);
+}
+@media (hover: hover) {
+  .rw-app .patch-menu-btn:hover {
+    color: var(--thread-text);
+    background: color-mix(in oklab, var(--thread) 8%, transparent);
+    border-color: color-mix(in oklab, var(--thread) 40%, transparent);
+  }
+}
+.rw-app .patch-menu-btn.is-open,
+.rw-app .patch-menu-btn.is-editing {
+  color: var(--thread-text);
+  border-color: color-mix(in oklab, var(--thread) 45%, transparent);
+}
+/* The menu MUST clear both action buttons on the next compact patch card. The gap
+   between those buttons widens on touch screens (webapp-modals.css). */
+.rw-app .patch-menu-list {
+  position: absolute;
+  inset-inline-end: calc(100% + var(--ctrl-h) + var(--patch-btn-gap, var(--sp-s)));
+  top: calc(100% + 5px);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+  padding: 4px;
+  background: var(--plate-2);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-m);
+  box-shadow: var(--overlay-shadow);
+  animation: drop-in 0.2s var(--ease);
+}
+.rw-app .patch-menu-list[hidden] {
+  display: none;
+}
+.rw-app .patch-menu-item {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+  width: 100%;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: var(--dropdown-fs, 0.82rem);
+  font-weight: 500;
+  color: var(--ink-2);
+  text-align: start;
+  appearance: none;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+@media (hover: hover) {
+  .rw-app .patch-menu-item:hover {
+    color: var(--ink);
+    background: color-mix(in oklab, var(--well) 80%, transparent);
+  }
+}
+/* Touch devices need active feedback because they lack hover. */
+.rw-app .patch-menu-item:active {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--well) 80%, transparent);
+}
+.rw-app .patch-menu-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.rw-app .patch-menu-item svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--ink-4);
+}
+@media (hover: hover) {
+  .rw-app .patch-menu-item:hover svg {
+    color: inherit;
+  }
+  .rw-app .patch-menu-item.is-danger:hover {
+    color: var(--fault);
+  }
+}
+.rw-app .patch-menu-item:active svg {
+  color: inherit;
+}
+.rw-app .patch-menu-item.is-danger:active {
+  color: var(--fault);
+}
+/* Match editable check rows to computed rows. */
+.rw-app .patch-checks-body .verification-row {
+  --vrow-pad-y: 3px;
+  grid-template-columns: minmax(var(--ck-label-w, 38px), max-content) minmax(0, 1fr) auto;
+  gap: var(--sp-xs) var(--sp-s);
+  align-items: center;
+  width: 100%;
+  min-height: 26px;
+  padding: var(--vrow-pad-y) 9px;
+  margin-inline: 0;
+  border-block: 1px solid var(--ck-seam);
+}
+/* A row at rest shows its value in a bare button, so it holds text exactly the way
+   a read-only row does and keeps that row's reserve. Editing swaps in the field,
+   whose own chrome eats into the value the way a mark's cell does: 8px of padding
+   and 2px of border, less the 4px the negative inline margin below hands back, plus
+   2px because a text field also reserves room for the caret past the last glyph -
+   without it the final hex digit of a SHA-1 scrolls out of view. */
+.rw-app .patch-checks-body .verification-row.is-editing {
+  --ck-mark-reserve: 8px;
+}
+/* Here the mark shares the tail cell with the remove button instead of taking a
+   column of its own, so it widens the tail rather than the grid. */
+.rw-app .patch-checks-body .verification-row:has(.ck-mark) {
+  --ck-mark-reserve: 17px;
+}
+.rw-app .patch-checks-body .verification-row.is-editing:has(.ck-mark) {
+  --ck-mark-reserve: 25px;
+}
+/* The resting value cell: a button that carries no button, so the row reads as one
+   line of checksum text with a tap target over it. */
+.rw-app .patch-checks-body .verification-row .ck-open {
+  display: flex;
+  align-items: center;
+  /* Fill the row rather than set a floor of its own: the row already clears the WCAG
+     2.5.8 target minimum, and a min-height here would stack on the row's padding and
+     make every resting row taller than the read-only one it mirrors. Cancelling that
+     padding hands the target the row's full height, so it matches a read-only row's
+     and adjacent targets tile instead of leaving 2px gutters. */
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin-block: calc(-1 * (var(--vrow-pad-y) + 1px));
+  margin-inline: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  appearance: none;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+}
+.rw-app .patch-checks-body .verification-row .ck-open:focus-visible {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 1px;
+}
+.rw-app .patch-checks-body .verification-row .ck-open .ck-v {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--weft);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.rw-app .patch-checks-body .verification-row.bad .ck-open .ck-v {
+  color: var(--fault);
+}
+.rw-app .patch-checks-body .verification-row + .verification-row {
+  border-block-start-color: transparent;
+}
+.rw-app .patch-checks-body .verification-row .ofld-l {
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--ink-4);
+  letter-spacing: 0.02em;
+}
+/* Reveal the editable field border only on hover or focus. */
+.rw-app .patch-checks-body .verification-row .popt-input {
+  box-sizing: border-box;
+  width: calc(100% + 4px);
+  height: auto;
+  min-height: 0;
+  padding: 2px 4px;
+  /* Offset padding so editable and read-only text share an origin. */
+  margin-inline: -4px 0;
+  font-family: var(--mono);
+  color: var(--weft);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  transition:
+    border-color 0.08s,
+    background-color 0.08s;
+}
+/* Resting text and the field resolve one size from the same row metrics, so the row
+   keeps its height across the swap. The glyphs still change width - the resting value
+   rides Archivo's width axis like a read-only row while the field uses the true
+   monospace stack - and on iOS the field also jumps to the 16px floor. */
+.rw-app .patch-checks-body .verification-row :is(.ck-open .ck-v, .popt-input) {
+  font-size: clamp(
+    0.46rem,
+    calc(
+      (var(--ck-v-span, 100cqi) - var(--ck-fit-reserve, 96px) - var(--ck-mark-reserve, 0px)) /
+      var(--ck-v-divisor, 28)
+    ),
+    0.97rem
+  );
+}
+.rw-app .patch-checks-body .verification-row .popt-input::placeholder {
+  text-transform: none;
+}
+@media (hover: hover) {
+  .rw-app .patch-checks-body .verification-row .popt-input:hover {
+    background: color-mix(in oklab, var(--thread) 5%, var(--well));
+    border-color: var(--seam);
+  }
+}
+.rw-app .patch-checks-body .verification-row .popt-input:focus,
+.rw-app .patch-checks-body .verification-row .popt-input:focus-visible {
+  color: var(--ink);
+  outline: none;
+  background: var(--well);
+  border-color: var(--thread);
+}
+.rw-app .patch-checks-body .verification-row .popt-input[aria-invalid] {
+  color: var(--fault);
+  border-color: color-mix(in oklab, var(--fault) 40%, var(--seam));
+}
+.rw-app .ck-remove {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--ink-4);
+  appearance: none;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  opacity: 0.6;
+  transition: color 0.15s;
+}
+@media (hover: hover) {
+  .rw-app .ck-remove:hover {
+    color: var(--fault);
+    opacity: 1;
+  }
+}
+.rw-app .ck-remove:active {
+  color: var(--fault);
+  opacity: 1;
+}
+.rw-app .ck-remove svg {
+  width: 12px;
+  height: 12px;
+}
+.rw-app .patch-checks-body .verification-row :is(.ck-err, .ck-warn) {
+  grid-column: 2 / -1;
+  padding-inline-start: 4px;
+  margin: 0 0 2px;
+  font-size: 0.62rem;
+  line-height: 1.2;
+  color: var(--fault);
+  letter-spacing: 0.01em;
+}
+.rw-app .patch-checks-body .verification-row .ck-warn {
+  color: var(--care);
+}
+/* Use a darker amber in light mode to preserve 4.5:1 contrast. */
+:root[data-theme="light"] .patch-checks-body .verification-row .ck-warn {
+  color: #7a5300;
+}
+.rw-app .patch-checks-body .verification-row .vrow-tail {
+  display: inline-flex;
+  gap: 1px;
+  align-items: center;
+}
+.rw-app .patch-checks-body .verification-row .ck-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+.rw-app .patch-checks-body .verification-row .ck-mark svg {
+  width: 12px;
+  height: 12px;
+}
+.rw-app .patch-checks-body .verification-row .ck-mark.ok {
+  color: var(--verified);
+}
+.rw-app .patch-checks-body .verification-row .ck-mark.bad {
+  color: var(--fault);
+}
+.rw-app .ck-add {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  width: fit-content;
+  padding: 0 6px;
+  color: var(--ink-3);
+  cursor: pointer;
+  background: color-mix(in oklab, var(--well) 55%, transparent);
+  border: 1px dashed var(--seam-strong);
+  border-radius: var(--r-s);
+  transition:
+    color 0.12s,
+    border-color 0.12s,
+    background 0.12s;
+}
+.rw-app .ck-add > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.rw-app .ck-add-select {
+  width: auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 12px 0 0;
+  margin: 0;
+  font-family: var(--font);
+  font-size: var(--dropdown-fs, 0.66rem);
+  font-weight: 700;
+  color: inherit;
+  appearance: none;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.rw-app .ck-add .dropdown-arrow {
+  inset-inline-end: 0;
+  width: 10px;
+  height: 10px;
+}
+.rw-app .ck-add:focus-within,
+.rw-app .ck-add:active {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--thread) 9%, var(--well));
+  border-color: var(--thread);
+}
+@media (hover: hover) {
+  .rw-app .ck-add:hover {
+    color: var(--ink);
+    background: color-mix(in oklab, var(--thread) 9%, var(--well));
+    border-color: var(--thread);
+  }
+}
+
+.rw-app .ckrows .patch-off-note {
+  margin-block-start: 7px;
+  margin-inline: 9px;
+}
+
+.rw-app .weave-rom-expectation {
+  margin-block: 13px 10px;
+}
+.rw-app .weave-rom-expectation:has(+ .identify-search--compact) {
+  margin-block-end: 0;
+}
+.rw-app .weave-rom-expectation:has(+ .identify-search--compact) .card {
+  --card-end-radius: 0;
+}
+.rw-app .weave-rom-expectation .card {
+  background: color-mix(in oklab, var(--plate-2) 55%, var(--chassis));
+  border-color: var(--seam-strong);
+  border-style: dashed;
+}
+.rw-app .weave-rom-expectation .card .card-name {
+  color: var(--ink-2);
+}
+.rw-app .weave-rom-expectation .card .card-meta {
+  color: var(--thread-text);
+}
+.rw-app .verification-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: var(--sp-xs);
+  align-items: center;
+  min-width: 0;
+}
+.rw-app .verification-row .ofld-l {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-items: flex-start;
+  line-height: 1.05;
+  text-transform: lowercase;
+}
+/* Use fixed-width glyphs so a 40-character SHA-1 fits predictably. */
+.rw-app .verification-row .popt-input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding-inline: 5px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  letter-spacing: -0.02em;
+}
+.rw-app .popt-input[readonly] {
+  color: var(--verified);
+  cursor: text;
+  background: color-mix(in oklab, var(--verified) 7%, var(--well));
+  border-color: color-mix(in oklab, var(--verified) 32%, var(--seam));
+}
+.rw-app .ofld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-xs);
+  min-width: 0;
+}
+.rw-app .ofld-l {
+  display: inline-flex;
+  gap: var(--sp-s);
+  align-items: center;
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+.rw-app .ofld .input {
+  height: var(--fld-h, 32px);
+  font-size: 0.82rem;
+}
+.rw-app .ofld .select {
+  height: var(--fld-h, 32px);
+  font-size: var(--dropdown-fs, 0.82rem);
+}
+.rw-app .btn.run,
+.rw-app .runprog {
+  margin-block-start: 2px;
+}

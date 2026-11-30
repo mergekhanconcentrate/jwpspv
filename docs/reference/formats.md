@@ -1,0 +1,329 @@
+# Supported formats
+
+This reference lists patch formats, containers, codecs, checksums, trim support, header handling, and browser emulators.
+
+The [feature map](features.md) explains the capabilities in plain words. [Cheat systems](cheat-database.md) and [editable game saves](save-editor.md) have separate support tables.
+
+<!-- START doctoc -->
+## Table of contents
+
+- [Legend](#legend)
+- [Patch formats](#patch-formats)
+- [Container and compression formats](#container-and-compression-formats)
+  - [WIA and RVZ payload integrity](#wia-and-rvz-payload-integrity)
+  - [Z3DS filename variants](#z3ds-filename-variants)
+- [Create-time codecs](#create-time-codecs)
+- [Checksum support](#checksum-support)
+- [Trim support](#trim-support)
+- [Header detection and repair](#header-detection-and-repair)
+- [Browser emulator support](#browser-emulator-support)
+
+<!-- END doctoc -->
+
+## Legend
+
+Every support table uses these three marks. Each mark has its own shape and colour, so the tables still read without colour vision.
+
+| Mark | Meaning |
+| :---: | --- |
+| ✅ | Supported. |
+| ⚠️ | Partly supported. The limit appears beside the mark or in a numbered note. |
+| ❌ | Not supported. |
+
+## Patch formats
+
+Every supported Apply entry also supports probe/parse, except DCP. DCP uses a specialized Dreamcast apply workflow rather than the general single-file parser.
+
+| Format | Aliases | Extensions | Apply | Create |
+| --- | --- | --- | :---: | :---: |
+| IPS | none | `.ips` | ✅ | ✅ |
+| IPS32 | none | `.ips32` | ✅ | ⚠️ ⁴ |
+| SOLID | `solidpatch`, `solid-patch` | `.solid` | ✅ | ⚠️ ⁴ |
+| BPS | none | `.bps` | ✅ | ✅ |
+| UPS | none | `.ups` | ✅ | ✅ |
+| VCDIFF | `vcdiff` | `.vcdiff` | ✅ | ⚠️ ⁴ |
+| xdelta | `xdelta3` | `.xdelta`, `.delta`, `.dat` | ✅ | ✅ |
+| GDIFF | `gdiff` | `.gdiff`, `.gdf` | ✅ | ⚠️ ⁴ |
+| HDiffPatch/HPatchZ | `hdiffpatch`, `hdiff`, `hpatch`, `hpatchz` | `.hdiff`, `.hpatchz` | ⚠️ ¹ | ❌ |
+| APS (N64) | none | `.aps` | ✅ | ✅ |
+| APSGBA | `aps-gba` | `.apsgba` | ✅ | ⚠️ ⁴ |
+| RUP | none | `.rup` | ✅ | ✅ |
+| PPF | none | `.ppf` | ✅ | ✅ |
+| PAT | `ffp`, `fireflower` | `.pat`, `.ffp` | ✅ | ⚠️ ⁴ |
+| EBP | none | `.ebp` | ✅ | ✅ |
+| BDF/BSDIFF40 | `bdf`, `bsdiff`, `bsdiff40` | `.bdf`, `.bsdiff`, `.bsdiff40` | ✅ | ✅ |
+| BSP | `bspatch` | `.bsp`, `.bspatch` | ✅ | ❌ |
+| MOD | `pmsr` | `.mod`, `.pmsr` | ✅ | ⚠️ ³ |
+| DLDI | none | `.dldi` | ✅ | ⚠️ ⁴ |
+| DPS | none | `.dps` | ✅ | ⚠️ ⁴ |
+| DCP | none | `.dcp` | ⚠️ ² | ❌ |
+
+> ¹ Single-file `HDIFF13` and `HDIFFSF20` patches (`.hdiff`, `.hpatchz`) are supported, with raw, zstd, zlib, bz2, lzma, and lzma2 data. rom-weaver recognizes but does not support `HDIFFW26` windowed patches, `ENDSLEY/BSDIFF43` patches, `HDIFF19` directory diffs, and patches whose data is compressed with lz4, brotli, lzham, tuz, or 7zXZ. These fail with an unsupported-operation error (exit code 2) rather than a corrupt-patch error.
+>
+> ² DCP requires a Dreamcast disc and must be applied alone. The CLI takes a `.cue` or `.gdi` input; browser Apply also takes a GD-ROM CHD or an archive of the disc. Byte-level patch flags and checksum checks do not apply to this filesystem rebuild.
+>
+> ³ MOD patches target Paper Mario (USA) v1.0: 41,943,040 bytes, CRC32 `A7F5CD7E`. Browser Create in **Modified ROM** mode and the CLI format recommendation offer MOD only for that Original and only when the Modified ROM is not smaller. The combined patch in Create's **Patches & cheats** mode and Apply's **Download a combined patch** do not list MOD. CLI `patch create --format mod` accepts another Original with a warning. A MOD patch made from another Original applies in the CLI only with `--ignore-checksum-validation`.
+>
+> ⁴ The native CLI creates this format. Browser Create does not offer it. Browser Apply supports it.
+
+PPF, EBP, MOD, and IPS32 cannot encode a target smaller than the Original. Browser Create hides PPF, EBP, and MOD for smaller targets (IPS32 is CLI-only). CLI `patch create` and `patch create --plan` reject or omit all four.
+
+BSP scripts with nonempty menus fail during apply or validation in the browser and CLI. Interactive choices are unsupported; no branch is selected automatically. Scripts without menus and empty menus remain supported.
+
+Messages a BSP script prints appear as warnings in the apply report, numbered in print order, up to 64 of them. When the script fails, they are appended to the error message.
+
+Other apply behavior by format:
+
+- **RUP:** A patch with several file entries applies them in order. After the first matching entry, each later entry whose source MD5 matches the previous output applies too; the report reads `chained N file entries`. Undo walks the entries in reverse.
+- **APSGBA:** A block checksum that covers only the bytes present in a block cut short by the end of the file is accepted, as older rom-weaver versions wrote it.
+- **PAT:** A line that looks like a record but is damaged, such as one with a bad offset, is skipped and listed by line number in a warning. Titles and other text lines are ignored.
+- **IPS32 and EBP:** Bytes after the IPS32 end marker are ignored with a warning. EBP metadata that is not a JSON object of strings is ignored with a warning; the records still apply.
+- **PPF2:** The check of the source size against the size stored in the patch is skipped by `--ignore-checksum-validation`.
+- **MOD:** A Yay0-compressed `.mod` file is decompressed before it is read.
+- **DPS:** A patch flagged as unstable applies with a warning.
+
+NINJA1 headers can be detected but not applied. PDS is unsupported.
+
+## Container and compression formats
+
+For everyday extract, convert, and compress steps, see [Extract, convert, and compress archives](../how-to/work-with-archives.md).
+
+| Format | Aliases | Extensions | Probe | Extract | Create |
+| --- | --- | --- | :---: | :---: | :---: |
+| ZIP | none | `.zip` | ✅ | ✅ | ✅ |
+| ZIPX | none | `.zipx` | ✅ | ✅ | ❌ |
+| 7z | `7zip` | `.7z` | ✅ | ✅ | ✅ |
+| RAR | none | `.rar` | ✅ | ✅ | ❌ |
+| TAR | none | `.tar` | ✅ | ✅ | ❌ |
+| TAR.GZ | `tgz` | `.tar.gz`, `.tgz` | ✅ | ✅ | ❌ |
+| TAR.BZ2 | `tbz2` | `.tar.bz2`, `.tbz2` | ✅ | ✅ | ❌ |
+| TAR.XZ | `txz` | `.tar.xz`, `.txz` | ✅ | ✅ | ❌ |
+| Gzip | `gzip` | `.gz` | ✅ | ✅ | ❌ |
+| Bzip2 | `bzip2` | `.bz2` | ✅ | ✅ | ❌ |
+| XZ | `lzma`, `lzma2` | `.xz` | ✅ | ✅ | ❌ |
+| Zstandard | `zstd`, `zstandard` | `.zst` | ✅ | ✅ | ❌ |
+| LZ4 frame | none | `.lz4` | ✅ | ✅ | ❌ |
+| ECM | none | `.ecm` | ✅ | ✅ ⁶ | ❌ |
+| CSO | `ciso` | `.cso`, `.ciso` | ✅ | ✅ ³ | ❌ |
+| PBP | none | `.pbp` | ✅ | ✅ | ❌ |
+| CHD | `chd-cd`, `chd-gd`, `chd-dvd`, `chd-raw`, `chd-hd`, `chd-av`, `chd-ld` | `.chd` | ✅ | ✅ ² | ✅ ² |
+| GameCube CISO | `gc-ciso` | `.ciso` | ✅ | ✅ ⁵ | ❌ |
+| GCZ | none | `.gcz` | ✅ | ✅ | ❌ |
+| WIA | none | `.wia` | ✅ | ✅ | ❌ |
+| TGC | none | `.tgc` | ✅ | ✅ | ❌ |
+| NFS | none | `.nfs` | ✅ | ✅ | ❌ |
+| WBFS | none | `.wbfs` | ✅ | ✅ ⁴ | ❌ |
+| RVZ | none | `.rvz` | ✅ | ✅ | ✅ |
+| Z3DS | `3ds` | `.z3ds`, `.zcci`, `.zcxi`, `.zcia`, `.z3dsx` | ✅ | ✅ | ✅ |
+| XISO | none | `.xiso`, `.xiso.iso` | ❌ | ⚠️ ¹ | ❌ |
+
+> ¹ XISO extraction rebuilds the detected XDVDFS filesystem as a normalized ISO. Detailed `probe` reports and `compress` to XISO are not supported. `compress` to an XISO output from one XDVDFS image offers to run `trim` instead. `--yes` skips the prompt. Without a terminal or `--yes`, the run fails and names `trim`. `--dry-run` skips both. An XISO is not accepted as CHD input: `compress --format chd` and the browser Compress and Trim pages reject or omit CHD for it.
+>
+> ² CHD parent and differential support exists in the Rust container API. The native CLI does not expose it. `extract --split-bin` affects CD images only.
+>
+> ³ CSO v1 (raw-deflate blocks) and v2 images extract, including `maxcso --format=cso2` output (deflate, bare LZ4 from `--only-lz4`, and raw blocks) and the `ciso` crate's length-prefixed LZ4 layout. As in maxcso, a v2 block with the high index bit clear whose stored length reaches the header block size is raw (a block with the bit set and such a length is rejected), and a final partial block is read as a block padded to the block size and then truncated. Support for maxcso output is tested against images generated to maxcso's documented layout, not against output from a maxcso build. GameCube `.ciso` files share the extension but use a different layout; they are detected from the header and read as GameCube CISO (see ⁵), not as CSO.
+>
+> ⁴ WBFS holds one disc per file. The native CLI reads split sets written for FAT32 (`.wbfs` plus `.wbf1`, `.wbf2`, ...) when every part sits beside the first, and rejects a set with a missing part as an invalid file size. Whole WBFS drive images that hold several games are not supported and fail with "Only single WBFS discs are supported". Discs over 4 GiB are read with 64-bit offsets. `compress` to RVZ reads every part from the first. ZIP and 7z store only the files passed as `--input`, so `compress` to them fails unless every part (`.wbfs`, `.wbf1`, ...) is passed. CHD and z3ds take one input, so they refuse a split set. Browser Extract reads a split set when every part is added in the same selection or drop; other browser workflows take a single `.wbfs` file. In the browser, ZIP and 7z refuse a split set that is missing parts, the same way the CLI does (the check also compares the parts' total size with the size the WBFS header declares, since the browser only has the files it was handed); a complete set archives, and extracting that archive writes the ISO. CHD and z3ds in the browser take a single file, so they cannot be given a split set. The browser does not check free storage before writing a disc, and the app never requests persistent storage, so a large extraction that exceeds the browser's storage quota fails with the write error. An opt-in browser test (`npm --prefix packages/rom-weaver-webapp run test:browser:wasm:stress:wbfs-4gb`, not part of CI) extracts a sparse dual-layer-sized WBFS to an ISO over 4 GiB and compares it byte for byte. `probe` reports the platform, disc format, container entry, game ID, and title, plus each Wii partition's kind and data size. A title that is not valid UTF-8, such as a Shift-JIS title on a Japanese disc, is left out.
+>
+> ⁵ GameCube CISO shares the `CISO` magic and `.ciso` extension with PSP CSO. The value at bytes 4..8 separates them: 24 (any version) or 0 (v1 and earlier) is PSP CSO, a non-zero multiple of 32 KiB is the GameCube block size. GameCube CISO is extract-only, decoded by the same disc reader as GCZ and WBFS; extract writes an ISO, which `compress` accepts for RVZ, ZIP, or 7z. Creating `.ciso` is not supported.
+>
+> ⁶ ECM (Error Code Modeler) CD images, usually named `.bin.ecm`, extract to the original `.bin`, byte for byte the same as `unecm` output. Extract rebuilds the sync, mode byte, EDC, and ECC of mode 1 sectors, the first subheader copy, EDC, and ECC of mode 2 form 1 sectors, and the first subheader copy and EDC of mode 2 form 2 sectors. Mode 2 sectors are written as 2336-byte sectors without the sync and header, as `unecm` writes them. Extract fails when the decoded data does not match the checksum stored in the file. Other commands read the image inside a `.ecm` file directly. Creating `.ecm` is not supported.
+
+Archive member names keep their exact Unicode spelling. A name that is not valid UTF-8 and carries no charset marker, as in older ZIP and tar files, is decoded as Shift-JIS when it reads as Japanese text, otherwise as CP437 for ZIP, RAR, CAB, and LHA and as Windows-1252 for tar and other Unix formats. For ZIP and tar, the result does not depend on the platform, locale, or code page. RAR5 stores names as UTF-8 and always reads them that way, so a RAR5 member name that is not valid UTF-8 is rejected as invalid data, except for a skipped link, whose name is only logged.
+
+When `compress` creates a CHD from a `.bin` or extensionless file, recognized disk headers take precedence. Other inputs use the CD layout only on content evidence: a whole number of 2352-byte sectors that starts with the CD sync header or has an ISO9660 descriptor at sector 16, or a whole number of 2048-byte sectors, at most 450,000 of them, with an ISO9660 descriptor at sector 16 and no UDF descriptor. A whole number of 2048-byte sectors with a UDF `NSR02` or `NSR03` descriptor in sectors 16 to 31, or with an ISO9660 descriptor and more than 450,000 sectors, uses the DVD layout. `chav` streams use A/V CHD layout; remaining files use raw CHD layout. An `.iso` with a UDF descriptor also uses the DVD layout at any size.
+
+The browser's Compress page offers CHD for optical inputs under the following rules. It offers **CHD** for exactly one `.cue` or `.gdi` sheet whose referenced tracks are all supplied, with no unreferenced extra file and no duplicate track base names, or for a single `.iso` whose size is a whole number of 2048- or 2352-byte sectors, or a single `.bin` that passes the content check above (the browser reads the header through the engine; a size-aligned `.bin` without that evidence, such as a cartridge dump, is offered only ZIP and 7z). On Apply and Weave, the output format of a `.bin` defaults to CHD only under the same content check or when a supplied `.cue` or `.gdi` names it; otherwise it defaults to the input's own extension. A second sheet, a missing or extra file, or duplicate track names leaves only ZIP and 7z. RVZ has no size check. It is offered for a single `.gcm` input by extension, and for a single `.iso` or `.bin` input only when the disc probe identifies a GameCube or Wii disc; without a probe verdict RVZ is not offered. The probe reads every `.iso`, so a trimmed `.iso` whose size is not sector-aligned still gets RVZ; it reads a `.bin` only when the size is a whole number of sectors. A `.wbfs` is opened as an archive, not staged as a single input, so its extracted disc image is offered RVZ through the same probe rather than by extension. A `.cue` becomes a GD-ROM CHD when a sibling `.gdi` supplies its layout, density markers identify its high-density area, or track content contains a valid ISO9660 root using the GD-ROM LBA 45000 bias; other cues become CD CHDs. A Dreamcast platform header alone does not identify GD-ROM media. A `.gdi` becomes a GD-ROM CHD, and an `.iso` a CD CHD up to 450,000 sectors of 2048 bytes (about 921 MB) or a DVD CHD above that or when it carries a UDF descriptor. A hard-disk or raw image without optical evidence is not offered CHD automatically.
+
+Explicit CHD output on Apply and Weave accepts raw and hard-disk inputs. Valid disk headers take precedence over CD signatures, including inside archives. Raw and disk inputs use generic codecs from the DVD codec setting. A `.bin` name or sector alignment alone does not select CD codecs.
+
+A/V CHD creation needs the native CLI.
+
+### WIA and RVZ payload integrity
+
+WIA and RVZ store SHA-1 hashes for the file header, disc header, and partition table. Opening verifies those hashes. Header or partition-table SHA-1 mismatches fail extraction. Decoder errors, invalid table bounds, and crafted-input bounds violations also fail extraction. Raw-data and group tables contain offsets and sizes without separate payload hashes.
+
+Extraction verifies Wii partition H0, H1, H2, and H3 hashes where present. Only real sectors are checked; synthesized tail sectors have no mastered hashes. WIA and RVZ rebuild sector hashes and apply stored hash exceptions. The original H3 table supplies the final comparison. Verification reads H3 directly without parsing apploader, DOL, or filesystem metadata.
+
+Wii hash mismatches are warnings. Extraction writes the decoded ISO as-is and exits with status 0. Each affected partition produces one summary with the first failing group and partition-relative sector, the first hash error, and counts of failed hash comparisons, affected sectors, and affected groups. For example:
+
+```text
+wia partition 0 hash mismatch: first group 0, sector 0: Invalid H3 hash! (group 0); 4 hashes in 4 sectors across 1 groups; ISO extracted as-is; source-disc errors and payload corruption cannot be distinguished (output `disc.iso`)
+```
+
+RVZ summaries use the `rvz` prefix. Optional NKit image digests are also checked: CRC32 and XXH64 when the image stores either, otherwise MD5 and SHA-1. Each checked digest that mismatches produces this warning, with the format, algorithm, and output file name substituted. The output file name keeps warnings from several discs in one command distinct:
+
+```text
+wia NKit SHA-1 checksum mismatch; ISO extracted as-is; source-disc errors and payload corruption cannot be distinguished (output `disc.iso`)
+```
+
+Warnings appear on stderr as `warning:` lines in human-readable output and in the command report's `details.warnings` in JSON and JSONL output. JSON also includes a top-level `warnings` array. This applies to explicit extraction, automatic extraction by other commands, and nested archives. Hash mismatches cannot distinguish source-disc errors from payload corruption. These mismatches appear in warnings while extraction succeeds; exit status alone does not identify them.
+
+Verification runs during the single output copy: each hashed partition's H3 table is read and checked against the partition size before the output is created, the decoder checks each sector group's hashes before re-encrypting it, and NKit digests are computed over the bytes as they are written. Warnings are reported after the copy finishes. Errors found during the copy remove the partial ISO. With `--force`, this also deletes any pre-existing file at that output path. Valid-file output bytes remain unchanged.
+
+GameCube data and raw Wii regions have no default payload checksum. Uncompressed (`none`) and raw LZMA/LZMA2 payloads can decode after a bit flip and produce a different ISO with exit status 0 and no warning when no NKit digest covers them. Successful decoding alone does not establish integrity. Purge compression is unsupported and fails when opening the image.
+
+Commands with `--no-extract`, such as `checksum --no-extract`, read the raw WIA or RVZ container and bypass ISO extraction and its source-hash warnings.
+
+### Z3DS filename variants
+
+The browser's Z3DS output option selects the compressed extension from the source filename. Each subtype stores one Nintendo 3DS file.
+
+| Source extension | Compressed extension | Extracted extension |
+| --- | --- | --- |
+| `.3ds` | `.z3ds` | Payload-dependent; `.3ds` if unrecognized |
+| `.cci` | `.zcci` | `.cci` |
+| `.cxi`, `.app` | `.zcxi` | `.cxi` |
+| `.cia` | `.zcia` | `.cia` |
+| `.3dsx` | `.z3dsx` | `.3dsx` |
+
+For `.z3ds`, the payload signature determines the extracted extension: NCSD becomes `.cci`, NCCH becomes `.cxi`, CIA becomes `.cia`, and 3DSX becomes `.3dsx`.
+
+Compression writes the payload type into the Z3DS header as `NCSD`, `NCCH`, `CIA\0`, or `3DSX`, as Azahar does, recognizing NCSD and NCCH at offset `0x100` and a CIA by its `0x2020` header size. A `.z3ds` written by an earlier rom-weaver release stored the payload's first four bytes instead, so only its CIA payloads still extract as `.cia`; NCSD and NCCH payloads extract as `.3ds`.
+
+Z3DS compression accepts an input only when it has `NCSD` or `NCCH` at offset `0x100`, or at offset 0 has the `NCSD`, `NCCH`, `CIA\0`, or `3DSX` magic or the CIA header size `0x2020`. Any other input fails with the `container.not_3ds` error before anything is written, whether it comes from `compress`, `patch apply`, or `tools ppf-undo` with a Z3DS output; a dry run reports the same error for a plain input file, while an archive or disc input is checked only when the real run resolves it. Z3DS compression and extraction preserve the payload bytes. They do not decrypt files or convert between cartridge images, CIA packages, and homebrew executables.
+
+Browser procedures: [compress Nintendo 3DS files](../how-to/convert-to-z3ds-browser.md) and [extract Z3DS files](../how-to/extract-z3ds-browser.md).
+
+## Create-time codecs
+
+| Output | Supported `--codec` values |
+| --- | --- |
+| ZIP | `store`, `deflate`, `zstd` |
+| 7z | `lzma2` |
+| RVZ | `zstd` |
+| Z3DS | `zstd` |
+| CHD | `store`, `zlib`, `zstd`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, `cdzs`, `cdfl`, `avhuff` |
+
+`huffman` aliases `huff`; `avhu` aliases `avhuff`. CHD accepts repeated codec options for MAME-style codec lists.
+
+Compression levels use these codec-aware profiles:
+
+- `min`
+- `very-low`
+- `low`
+- `medium`
+- `high`
+- `very-high`
+- `max`
+
+An explicit `codec:level` value overrides the global profile.
+
+## Checksum support
+
+Supported algorithms are `crc32`, `md5`, `sha1`, `sha256`, `blake3`, `crc32c`, `crc16`, and `adler32`.
+
+The `checksum` command also accepts `--algo ra`, the [RetroAchievements](https://retroachievements.org) hash. No other command accepts it. The browser Checksum page lists it as **RA**.
+
+The hash depends on the detected platform. It is never a default algorithm.
+
+A report carries an `ra_hash` field when the platform is detected and has a hash rule. The `checksum` command writes `ra_hash` for every file input. It does so even when `ra` is not requested. It omits `ra_hash` when `--start` or `--length` is set. It omits `ra_hash` for a streamed input, such as a gzip file, unless `--algo` includes `ra`. It never writes `ra_hash` for a streamed disc image, because disc hashing needs a seekable file. Cartridge images up to 64 MiB are hashed in memory. Nintendo DS is read by offset.
+
+Streamed input skips a Nintendo DS image over 512 MiB. File input is read by offset with no such cap.
+
+Cartridge rules other than Nintendo DS read only the first 64 MiB of the file.
+
+They strip any header from that 64 MiB buffer before hashing.
+
+The hash therefore covers the bytes from the end of the header to 64 MiB.
+
+The `identify` command also hashes a headerless cartridge image. Every database match must name the same platform. It then adds a warning that the platform came from the database and not from the file.
+
+Archives and other payloads that are not the file on disk skip this fallback.
+
+File input hashes a Nintendo DS image by offset reads, not whole.
+
+Checksums can target source bytes, selected container payloads, or byte ranges (`--start`/`--length`). Known header and byte-order compatibility transforms appear as `checksum_variants`, including raw, headerless, repaired-header, and N64 byte orders. `--no-trim-fix` disables automatic trim-boundary variants.
+
+## Trim support
+
+`trim` supports:
+
+- NDS-family ROMs (`.nds`, `.dsi`, `.srl`)
+- GBA ROMs (`.gba`)
+- 3DS images (`.3ds`, `.cci`, `.cxi`) with validated NCSD/NCCH partition extents, including inside `.z3ds`, `.zcci`, `.zcxi`, ZIP, and 7z; CIA and 3DSX files have no cartridge padding and are not trimmed
+- XISO images (`.xiso`, `.xiso.iso`, and probed XDVDFS `.iso` files)
+
+GameCube and Wii discs are not trim inputs. They are detected by content in any supported disc container (`.iso`, `.gcm`, `.rvz`, `.wbfs`, `.wia`, `.gcz`, `.ciso`, `.tgc`, `.nfs`); other non-XISO `.iso` files (for example PS2 images) are skipped as unsupported. A lone disc, or a lone archive holding only discs, given to `trim` fails with a validation error that names the input and points to `rom-weaver compress`, which writes RVZ. In a folder or multi-file run a disc is counted in `skipped_unsupported` and also in `skipped_gamecube_wii`, discs inside archives are never decoded, and the report carries a warning that points to `compress`.
+
+A single XISO trim reports `output_format` (`"xiso"`, or the container's name when it is packed into a `.zip` or `.7z`). Batches, in-place archive repacks, and the other trim kinds report neither field.
+
+`--in-place` rewrites the source file; `--output` or `--extension` write the trimmed copy elsewhere instead, and `-n`/`--dry-run` reports what would change without writing anything.
+
+A `--output` or `--extension` name that ends in a container extension packs the trimmed file inside it: `.zip` and `.7z` for every input, `.z3ds` for 3DS (`.zcci` is accepted for a cartridge image (NCSD) and `.zcxi` for an NCCH image, while `.zcia`, `.z3dsx`, and a descriptor that does not match the file's payload are rejected), and `.xiso` and `.xiso.iso` for XISO (the rebuilt XISO itself). Any other container extension is rejected with nothing written. A `.chd` output for an XISO is rejected with nothing written, and so is `compress --format chd` on an XISO: CHD is never offered for Xbox images. See [choose the output format](../how-to/cli-trim.md#choose-the-output-format).
+
+`--revert` pads a trimmed file back out, and works for NDS, GBA, and 3DS. XISO trimming does not support this operation. It also answers to `--untrim` and `--restore`.
+
+`--revert-marker` (also `--reversible`) records the original length and one padding byte in a footer for NDS-family, GBA, and 3DS ROMs. XISO rejects this option and cannot be reverted, even when a footer is present. Exact restoration requires unchanged retained data and uniformly padded removed bytes. The fill byte is recorded before trimming, including in-place operations. See the [footer format and limits](../development/trim-revert-footer.md).
+
+## Header detection and repair
+
+Probe, checksum, and patch apply recognize headers for A78, LNX, NES/FDS, SNES copier and SMC variants, PCE copier formats, Game Boy/GBA, Mega Drive, SMS/Game Gear, all N64 byte orders, NDS, Neo Geo Pocket, and MSX.
+
+`patch apply --repair-checksum` can repair SNES, NES, Game Boy/GBA, Mega Drive, SMS/Game Gear, N64, Atari 7800/Lynx, PCE/TurboGrafx-16, Virtual Boy, Neo Geo Pocket, MSX, and NDS compatibility fields. It validates but does not rewrite FDS, Atari Jaguar, ColecoVision, Watara Supervision, or Intellivision headers.
+
+
+For format specifications and upstream implementations, see [`references.md`](../development/references.md).
+
+## Browser emulator support
+
+The Test page supports these platforms:
+
+- Atari 7800
+- Atari Lynx
+- Nintendo Entertainment System
+- Nintendo Famicom Disk System (runs with the bundled [FreeDiskSysROM](https://github.com/rom-weaver/FreeDiskSysROM) BIOS)
+- Nintendo Game Boy
+- Nintendo Game Boy Color
+- Nintendo Game Boy Advance
+- Nintendo 64
+- Nintendo DS
+- Super Nintendo Entertainment System
+- Sega Game Gear
+- Sega Master System
+- Sega Mega Drive or Genesis
+- Sega Saturn (runs with the bundled [SaturnOpenBios](https://github.com/rom-weaver/saturn-open-bios) BIOS)
+- Sony PlayStation
+- Sony PSP
+
+PBP boot is verified with the real cores on legal homebrew: single-disc and two-disc PS1 PBPs (including disc switching through the core's disc menu) and an empty-`DATA.PSAR` PSP `EBOOT.PBP`. The run used headless Chromium on Linux. [PBP emulator verification](../development/emulator-pbp-verification.md) lists the fixtures, revisions, and observed limits.
+
+A PlayStation PBP is opened like an archive of disc images. A single-disc PBP extracts to `<name>.cue` and `<name>.bin`; a multi-disc PBP extracts every disc as `<name>.disc01.cue` and `<name>.disc01.bin`, `<name>.disc02.cue`, and so on. BIN sizing depends on the producer's TOC convention.
+
+Audio beyond the ISO volume is retained when the TOC describes audio, its first track starts at `00:00:00`, and the leadout fits the ISO volume and validated index table. This follows PSXPackager's full-BIN leadout convention. Other layouts use the ISO volume.
+
+The populated index count must cover the block count required by the selected disc extent; missing blocks are rejected. Surplus blocks past the extent are ignored with a warning. Each decoded block must cover its own extent; the final block may be short or padded.
+
+`checksum` and `identify` hash one extracted file, so they need `--select <name>.bin`, or `--select <name>.discNN.bin` for a multi-disc PBP. A CHD holds a single disc, so CHD conversion takes one disc's cue sheet per run; with several discs selected, the Compress page offers only ZIP and 7z, which keep every selected cue and bin file in one archive. The CLI `compress` command does not open a PBP: it stores the `.pbp` file as is.
+
+For a selected PS1 `.pbp`, including one inside nested archives, the Test page validates every disc. The Test page extracts every cue and bin file from every validated PS1 PBP, regardless of compression or index layout, then prepares a ZIP with an M3U playlist through the existing playlist command. The bundle retains every extracted disc and track, within the sizing rules above.
+
+EmulatorJS unpacks the ZIP and exposes its native disc controls when the core reports multiple discs. Temporary bundle members use a fixed ASCII basename so original filenames cannot become playlist comments. The metadata probe reports the disc count, stored-block count, and whether every disc has a validated end-offset marker in its first unused index slot.
+
+Single-disc PBP saves keep the extracted disc's SHA-1 identity, matching earlier Test sessions. Multi-disc PBP saves use the SHA-1 of the complete PBP; saves from earlier first-disc Test sessions require manual export/import. Preparing any PS1 PBP bundle temporarily keeps the expanded discs and ZIP in browser storage, and EmulatorJS unpacks the bundle into memory. Large multi-disc games can exceed browser storage or memory. The Test page retains the selected inner PBP while opening outer archives, so its save identity is independent of outer archive bytes and names. Other workflows continue recursive extraction by default. For multi-disc games in general, use [Make an M3U playlist](../how-to/make-playlist-browser.md). Compatibility with commercial games and in-game requests to change discs has not been verified.
+
+A PSP PBP stays byte-identical for `checksum`, `identify`, ingest, and nested archives; the Test page passes it unchanged to the PSP core. Supported layouts are:
+
+- An empty `DATA.PSAR` section (the existing PSP homebrew path).
+- `DATA.PSAR` beginning with `NPUMDIMG` and containing at least its 256-byte header.
+- A nonempty asset `DATA.PSAR` with a recognized `DATA.PSP` executable: a complete 52-byte ELF32 little-endian version-1 MIPS header (machine 8, ELF version 1, header size 52), or `~PSP` with at least its 336-byte PRX header.
+
+All eight PBP section offsets must be nondecreasing, start at or after the 40-byte PBP header, and remain within the file. Executable headers must fit entirely inside `DATA.PSP`. The PS1 `PSISOIMG` and `PSTITLEIMG` prefixes take precedence over PSP executable recognition; their supported `PSISOIMG0000` and `PSTITLEIMG000000` signatures retain disc validation, and unknown versions are rejected. A truncated `NPUMDIMG` header is rejected even with a recognized executable. Unknown PSAR data without a recognized executable is rejected. These checks classify containers; they do not authenticate encrypted content or prove an executable boots. rom-weaver does not decrypt or extract PSP PSAR content. `probe` distinguishes the supported PSP layouts; direct `extract` explains that there is no extractable PS1 disc and keeps the PBP intact.
+
+The [PBP format specification](https://www.psdevwiki.com/ps3/PBP) describes the section table. Header sizes and executable recognition follow [PPSSPP’s PBP reader](https://github.com/hrydgard/ppsspp/blob/master/Core/ELF/PBPReader.h), [loader](https://github.com/hrydgard/ppsspp/blob/master/Core/Loaders.cpp), [NPUMDIMG reader](https://github.com/hrydgard/ppsspp/blob/master/Core/FileSystems/BlockDevices.cpp), and [PRX header](https://github.com/hrydgard/ppsspp/blob/master/Core/ELF/PrxDecrypter.h).
+
+The Test page passes recognized PlayStation and Mega Drive or Genesis `.chd` files to the emulator core without extraction. rom-weaver reads the payload SHA-1 from the CHD header and the platform from the disc data, without extracting the file. Every other CHD is extracted first, including a Saturn CHD (the Saturn core cannot read one), as is a CHD inside a ZIP or 7z archive. A disc image keeps its real extension (`.iso`, `.cue`, `.img`, `.mds`, `.mdf`, `.ccd`, `.gdi`, `.toc`, `.cso`, `.pbp`, `.m3u`, `.zip` bundles, and `.bin` on PlayStation and Saturn) when it reaches the emulator, so EmulatorJS and the core can tell the format apart. A core can still lack an extension: the Saturn core does not list `.bin`, `.img`, or `.mdf`, so EmulatorJS treats those as raw 2352-byte tracks and invents a cue sheet. The one exception is a `.bin` whose cue sheet lists a single file with one `MODE1/2048` or `MODE2/2048` track: that `.bin` reaches the emulator as `.iso`, because its sectors are plain ISO data.
+
+rom-weaver does not bundle EmulatorJS cores for these platforms:
+
+- Nintendo GameCube
+- Nintendo Wii
+- Nintendo 3DS
+- Sega CD
+- Sega Dreamcast
+- Sony PlayStation 2
+- NEC PC Engine
+- NEC PC Engine CD
+- SNK Neo Geo Pocket
+
+[Load and test a ROM](../how-to/test-roms-in-browser.md) covers the browser controls. Patch and container support do not imply emulator support.

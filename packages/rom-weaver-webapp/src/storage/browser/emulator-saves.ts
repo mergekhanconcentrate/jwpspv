@@ -1,0 +1,980 @@
+import { bytesEqual } from "../../lib/bytes-equal.ts";
+import { createLogger } from "../../lib/logging.ts";
+
+/**
+ * The EmulatorJS document bridge sends state and SRAM bytes to this store through save/load callbacks.
+ * The store also retains display labels and accepts supported older save exports.
+ */
+
+const logger = createLogger("emulator-saves");
+const DATABASE_NAME = "rom-weaver-emulator-saves";
+const DATABASE_VERSION = 4;
+const STORE_NAME = "games";
+const PENDING_TEST_SAVE_STORE_NAME = "pending-test-save";
+/**
+ * Two kinds of held save never share a slot: the Save editor's edit waiting to be tested (`handoff`, key
+ * `current` for saves staged before slots existed) and a raw save the visitor dropped without its ROM.
+ */
+const PENDING_TEST_SAVE_KEYS = { dropped: "dropped", handoff: "current" } as const;
+const MESSAGE_SOURCE = "rom-weaver-emulator";
+const SAVE_FORMAT = "rom-weaver-emulator-save";
+const SAVE_FORMAT_VERSION = 3;
+const SUPPORTED_SAVE_FORMAT_VERSIONS: readonly number[] = [1, 2, SAVE_FORMAT_VERSION];
+const MAX_IMPORT_BYTES = 128 * 1024 * 1024;
+const MAX_LABEL_LENGTH = 255;
+const IMPORTED_SAVE_LABEL = "Imported save";
+const savePreviews = new Map<string, Uint8Array>();
+
+const setEmulatorSavePreview = (gameId: string, bytes: Uint8Array) => {
+  savePreviews.set(gameId, new Uint8Array(bytes));
+};
+
+const clearEmulatorSavePreview = (gameId: string) => {
+  savePreviews.delete(gameId);
+};
+
+/**
+ * `gameId` and `gameName` hold the ROM SHA-1. `label` is display metadata only.
+ */
+type EmulatorSaveRecord = {
+  gameId: string;
+  gameName: string;
+  label: string;
+  state?: Uint8Array;
+  sram?: Uint8Array;
+  updatedAt: number;
+};
+
+type EmulatorSaveUpdate = {
+  data: Uint8Array;
+  gameId: string;
+  gameName: string;
+  label: string;
+};
+
+type EmulatorSavePart = "sram" | "state";
+
+type EmulatorSavePartImport = {
+  data: Blob | ArrayBuffer | ArrayBufferView;
+  part: EmulatorSavePart;
+  sha1: string;
+};
+
+type PendingSaveSlot = keyof typeof PENDING_TEST_SAVE_KEYS;
+
+/** A raw save dropped without its ROM has no `platform` or `gameId`; its file name may still name the system. */
+type PendingTestSave = {
+  bytes: Uint8Array;
+  fileName: string;
+  platform?: string;
+  gameId?: string;
+  romSha1?: string;
+  updatedAt: number;
+  /** Which kind of hold this is. Set on reads; staging takes it as input. */
+  slot?: PendingSaveSlot;
+  /** Held only in this page because save storage was off, so a reload loses it. */
+  memoryOnly?: true;
+};
+
+type SerializedEmulatorSave = {
+  format: typeof SAVE_FORMAT;
+  version: typeof SAVE_FORMAT_VERSION;
+  gameId: string;
+  gameName: string;
+  label: string;
+  state?: string;
+  sram?: string;
+};
+
+type EmulatorSaveMessage = {
+  source: typeof MESSAGE_SOURCE;
+  kind: "ready" | "request-load-sram" | "request-load-state" | "save-sram" | "save-state";
+  gameId: string;
+  gameName?: string;
+  gameLabel?: string;
+  data?: ArrayBuffer | ArrayBufferView | null;
+};
+
+let saveStorageEnabled = true;
+const memoryPendingTestSaves = new Map<PendingSaveSlot, PendingTestSave>();
+
+const storageUnavailable = () => new Error("Emulator save storage is unavailable in this browser.");
+
+const assertStorage = (): IDBFactory => {
+  if (typeof indexedDB === "undefined") throw storageUnavailable();
+  return indexedDB;
+};
+
+const requestError = (request: IDBRequest): Error =>
+  request.error instanceof Error ? request.error : new Error("Emulator save storage request failed.");
+
+const openDatabase = (): Promise<IDBDatabase> => {
+  const factory = assertStorage();
+  return new Promise((resolve, reject) => {
+    let request: IDBOpenDBRequest;
+    try {
+      request = factory.open(DATABASE_NAME, DATABASE_VERSION);
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(STORE_NAME)) {
+        request.result.createObjectStore(STORE_NAME);
+      }
+      if (!request.result.objectStoreNames.contains(PENDING_TEST_SAVE_STORE_NAME)) {
+        request.result.createObjectStore(PENDING_TEST_SAVE_STORE_NAME);
+      }
+    };
+    let settled = false;
+    // Without this, a tab holding an older connection open leaves the upgrade
+    // blocked and this promise pending forever. Rejecting does not cancel the
+    // open, so `onsuccess` still fires once the other tab goes away - close
+    // that connection rather than leaking one per blocked attempt.
+    request.onblocked = () => {
+      settled = true;
+      reject(new Error("Emulator save storage is upgrading in another tab. Close the other rom-weaver tabs."));
+    };
+    request.onerror = () => {
+      settled = true;
+      reject(requestError(request));
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      // A connection left open here would block the next version bump.
+      database.onversionchange = () => database.close();
+      if (settled) {
+        database.close();
+        return;
+      }
+      settled = true;
+      resolve(database);
+    };
+  });
+};
+
+const deleteBuiltinRecords = async (gameName: string): Promise<void> => {
+  const factory = assertStorage();
+  const databaseNames = new Set<string>(["EmulatorJS-states"]);
+  const databases = (factory as IDBFactory & { databases?: () => Promise<IDBDatabaseInfo[]> }).databases;
+  if (databases) {
+    for (const database of await databases.call(factory)) {
+      if (database.name?.startsWith("EM_FS_")) databaseNames.add(database.name);
+    }
+  }
+  const currentPath = typeof location === "undefined" ? "/" : location.pathname;
+  databaseNames.add(`EM_FS_${currentPath}`);
+  await Promise.all(
+    [...databaseNames].map(
+      (databaseName) =>
+        new Promise<void>((resolve, reject) => {
+          const request = factory.open(databaseName);
+          request.onerror = () => reject(requestError(request));
+          request.onupgradeneeded = () => undefined;
+          request.onsuccess = () => {
+            const database = request.result;
+            const storeName = databaseName === "EmulatorJS-states" ? "states" : "FILE_DATA";
+            if (!database.objectStoreNames.contains(storeName)) {
+              database.close();
+              resolve();
+              return;
+            }
+            const transaction = database.transaction(storeName, "readwrite");
+            const store = transaction.objectStore(storeName);
+            const keysRequest = store.getAllKeys();
+            keysRequest.onerror = () => reject(requestError(keysRequest));
+            keysRequest.onsuccess = () => {
+              const keys = keysRequest.result.filter((key) => {
+                if (databaseName === "EmulatorJS-states") return key === `${gameName}.state`;
+                return typeof key === "string" && key.includes(gameName);
+              });
+              for (const key of keys) store.delete(key);
+              if (databaseName === "EmulatorJS-states") {
+                const bookkeepingRequest = store.get("?EJS_KEYS!");
+                bookkeepingRequest.onsuccess = () => {
+                  if (!Array.isArray(bookkeepingRequest.result)) return;
+                  store.put(
+                    bookkeepingRequest.result.filter((key) => !keys.includes(key)),
+                    "?EJS_KEYS!",
+                  );
+                };
+              }
+            };
+            transaction.onerror = () => reject(transaction.error || new Error("Emulator save cleanup failed."));
+            transaction.oncomplete = () => {
+              database.close();
+              resolve();
+            };
+          };
+        }),
+    ),
+  );
+};
+
+const runTransaction = async <T>(
+  mode: IDBTransactionMode,
+  operation: (store: IDBObjectStore) => IDBRequest<T> | void,
+  storeName = STORE_NAME,
+): Promise<T | undefined> => {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    let transaction: IDBTransaction;
+    try {
+      transaction = database.transaction(storeName, mode);
+      const request = operation(transaction.objectStore(storeName));
+      if (request) {
+        request.onerror = () => reject(requestError(request));
+        request.onsuccess = () => undefined;
+      }
+    } catch (error) {
+      database.close();
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    transaction.onerror = () => reject(transaction.error || new Error("Emulator save transaction failed."));
+    transaction.onabort = () => reject(transaction.error || new Error("Emulator save transaction was aborted."));
+    transaction.oncomplete = () => {
+      database.close();
+      resolve(undefined);
+    };
+  });
+};
+
+const readTransaction = async <T>(
+  operation: (store: IDBObjectStore) => IDBRequest<T>,
+  storeName = STORE_NAME,
+): Promise<T | undefined> => {
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    let transaction: IDBTransaction;
+    let request: IDBRequest<T>;
+    try {
+      transaction = database.transaction(storeName, "readonly");
+      request = operation(transaction.objectStore(storeName));
+    } catch (error) {
+      database.close();
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    request.onerror = () => reject(requestError(request));
+    request.onsuccess = () => resolve(request.result);
+    transaction.oncomplete = () => database.close();
+    transaction.onerror = () => reject(transaction.error || new Error("Emulator save transaction failed."));
+    transaction.onabort = () => reject(transaction.error || new Error("Emulator save transaction was aborted."));
+  });
+};
+
+const copyBytes = (value: ArrayBuffer | ArrayBufferView | null | undefined): Uint8Array | undefined => {
+  if (value === null || value === undefined) return undefined;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+  }
+  return undefined;
+};
+
+const copyRecord = (record: EmulatorSaveRecord): EmulatorSaveRecord => ({
+  gameId: record.gameId,
+  gameName: record.gameName,
+  label: record.label,
+  ...(record.state ? { state: copyBytes(record.state) } : {}),
+  ...(record.sram ? { sram: copyBytes(record.sram) } : {}),
+  updatedAt: record.updatedAt,
+});
+
+const normalizeLabel = (label: unknown, fallback: string): string => {
+  if (typeof label !== "string" || !label.trim()) return fallback;
+  return label.slice(0, MAX_LABEL_LENGTH);
+};
+
+const normalizeRecord = (value: unknown): EmulatorSaveRecord | undefined => {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Partial<EmulatorSaveRecord>;
+  if (typeof record.gameId !== "string" || !record.gameId || typeof record.gameName !== "string") return undefined;
+  const state = copyBytes(record.state);
+  const sram = copyBytes(record.sram);
+  if (!(state || sram)) return undefined;
+  return {
+    gameId: record.gameId,
+    gameName: record.gameName,
+    label: normalizeLabel(record.label, record.gameName),
+    ...(state ? { state } : {}),
+    ...(sram ? { sram } : {}),
+    updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : 0,
+  };
+};
+
+const writeRecord = async (record: EmulatorSaveRecord): Promise<void> => {
+  await runTransaction("readwrite", (store) => store.put(copyRecord(record), record.gameId));
+};
+
+/**
+ * Conflicting legacy records MUST remain available for export instead of losing bytes or metadata.
+ */
+const readEmulatorSave = async (gameId: string): Promise<EmulatorSaveRecord | undefined> => {
+  if (!/^[a-f0-9]{40}$/.test(gameId)) {
+    return normalizeRecord(await readTransaction<unknown>((store) => store.get(gameId)));
+  }
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    const store = transaction.objectStore(STORE_NAME);
+    let result: EmulatorSaveRecord | undefined;
+    const canonical = store.get(gameId);
+    canonical.onsuccess = () => {
+      result = normalizeRecord(canonical.result);
+      const legacy = store.get(`${gameId}.chd`);
+      legacy.onsuccess = () => {
+        const previous = normalizeRecord(legacy.result);
+        if (!previous) return;
+        const existing = result;
+        result = existing
+          ? { ...existing, state: existing.state || previous.state, sram: existing.sram || previous.sram }
+          : { ...previous, gameId, gameName: gameId };
+        store.put(copyRecord(result), gameId);
+        if (existing) {
+          const archive = (index: number) => {
+            const key = `${gameId}.chd-conflict${index ? `-${index}` : ""}`;
+            const request = store.get(key);
+            request.onsuccess = () => {
+              if (request.result !== undefined) {
+                archive(index + 1);
+                return;
+              }
+              store.put(copyRecord({ ...previous, gameId: key }), key);
+            };
+          };
+          archive(0);
+        }
+        store.delete(`${gameId}.chd`);
+      };
+    };
+    transaction.oncomplete = () => {
+      database.close();
+      resolve(result ? copyRecord(result) : undefined);
+    };
+    transaction.onabort = transaction.onerror = () => {
+      database.close();
+      reject(transaction.error || new Error("Could not migrate the emulator save identity."));
+    };
+  });
+};
+
+type UpdatePartResult = { record: EmulatorSaveRecord; written: boolean };
+
+/** `keepExisting` leaves a part that is already stored alone, decided inside the writing transaction. */
+const updatePartResult = async (
+  kind: EmulatorSavePart,
+  update: EmulatorSaveUpdate,
+  { keepExisting = false, preserveMetadata = false }: { keepExisting?: boolean; preserveMetadata?: boolean } = {},
+): Promise<UpdatePartResult> => {
+  await readEmulatorSave(update.gameId);
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    let transaction: IDBTransaction;
+    let next: EmulatorSaveRecord | undefined;
+    let written = false;
+    let failure: Error | undefined;
+    try {
+      transaction = database.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      const request = store.get(update.gameId);
+      request.onerror = () => {
+        failure = requestError(request);
+      };
+      request.onsuccess = () => {
+        try {
+          const previous = normalizeRecord(request.result);
+          if (keepExisting && previous?.[kind]) {
+            next = previous;
+            return;
+          }
+          written = true;
+          next = {
+            gameId: update.gameId,
+            gameName: preserveMetadata && previous ? previous.gameName : update.gameName,
+            label: preserveMetadata && previous ? previous.label : update.label,
+            ...(previous?.state ? { state: previous.state } : {}),
+            ...(previous?.sram ? { sram: previous.sram } : {}),
+            [kind]: copyBytes(update.data),
+            updatedAt: Date.now(),
+          };
+          store.put(copyRecord(next), update.gameId);
+        } catch (error) {
+          failure = error instanceof Error ? error : new Error(String(error));
+          transaction.abort();
+        }
+      };
+    } catch (error) {
+      database.close();
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    transaction.onerror = () => {
+      failure ||= transaction.error || new Error("Emulator save transaction failed.");
+    };
+    transaction.onabort = () => {
+      database.close();
+      reject(failure || transaction.error || new Error("Emulator save transaction was aborted."));
+    };
+    transaction.oncomplete = () => {
+      database.close();
+      if (!next) {
+        reject(new Error("Emulator save transaction completed without a record."));
+        return;
+      }
+      resolve({ record: copyRecord(next), written });
+    };
+  });
+};
+
+const updatePart = async (
+  kind: EmulatorSavePart,
+  update: EmulatorSaveUpdate,
+  options?: { preserveMetadata?: boolean },
+): Promise<EmulatorSaveRecord> => (await updatePartResult(kind, update, options)).record;
+
+const listEmulatorSaves = async (): Promise<EmulatorSaveRecord[]> => {
+  let result = await readTransaction<unknown[]>((store) => store.getAll());
+  for (const raw of result || []) {
+    const record = normalizeRecord(raw);
+    if (record && /^[a-f0-9]{40}\.chd$/.test(record.gameId)) {
+      await readEmulatorSave(record.gameId.slice(0, -4));
+    }
+  }
+  result = await readTransaction<unknown[]>((store) => store.getAll());
+  return (result || [])
+    .map((raw) => {
+      return normalizeRecord(raw);
+    })
+    .filter((record): record is EmulatorSaveRecord => !!record)
+    .map(copyRecord)
+    .sort((left, right) => right.updatedAt - left.updatedAt || left.gameId.localeCompare(right.gameId));
+};
+
+const deleteEmulatorSave = async (gameId: string): Promise<void> => {
+  const previous = await readEmulatorSave(gameId);
+  await runTransaction("readwrite", (store) => store.delete(gameId));
+  if (previous) {
+    await deleteBuiltinRecords(previous.gameName).catch((error) => {
+      logger.warn("EmulatorJS built-in save cleanup failed", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
+};
+
+const saveEmulatorState = (update: EmulatorSaveUpdate) => updatePart("state", update);
+const saveEmulatorSram = (update: EmulatorSaveUpdate) => updatePart("sram", update);
+
+const replaceEmulatorSaveSram = async (
+  gameId: string,
+  data: Uint8Array,
+  expected?: Uint8Array,
+): Promise<EmulatorSaveRecord> => {
+  await readEmulatorSave(gameId);
+  const database = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.get(gameId);
+    let next: EmulatorSaveRecord | undefined;
+    let failure: Error | undefined;
+    request.onerror = () => {
+      failure = requestError(request);
+      transaction.abort();
+    };
+    request.onsuccess = () => {
+      const previous = normalizeRecord(request.result);
+      if (!previous) {
+        failure = new Error("The selected emulator save no longer exists.");
+        transaction.abort();
+        return;
+      }
+      if (expected && !(previous.sram && bytesEqual(previous.sram, expected))) {
+        failure = new Error("The stored SRAM changed. Open it again before you replace it.");
+        transaction.abort();
+        return;
+      }
+      next = {
+        ...previous,
+        sram: copyBytes(data),
+        updatedAt: Date.now(),
+      };
+      store.put(copyRecord(next), gameId);
+    };
+    transaction.oncomplete = () => {
+      database.close();
+      if (next) resolve(copyRecord(next));
+      else reject(new Error("The emulator SRAM replacement did not create a record."));
+    };
+    transaction.onerror = () => {
+      database.close();
+      reject(failure || transaction.error || new Error("Emulator save transaction failed."));
+    };
+    transaction.onabort = () => {
+      database.close();
+      reject(failure || transaction.error || new Error("Emulator save transaction was aborted."));
+    };
+  });
+};
+
+const bytesToBase64 = (bytes: Uint8Array): string => {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+};
+
+const base64ToBytes = (value: unknown, label: string): Uint8Array => {
+  if (typeof value !== "string" || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
+    throw new Error(`Invalid ${label} data in the EmulatorJS save file.`);
+  }
+  try {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  } catch (error) {
+    throw new Error(`Invalid ${label} data in the EmulatorJS save file.`, { cause: error });
+  }
+};
+
+const serializeEmulatorSave = (record: EmulatorSaveRecord): string => {
+  const value: SerializedEmulatorSave = {
+    format: SAVE_FORMAT,
+    version: SAVE_FORMAT_VERSION,
+    gameId: record.gameId,
+    gameName: record.gameName,
+    label: record.label,
+    ...(record.state ? { state: bytesToBase64(record.state) } : {}),
+    ...(record.sram ? { sram: bytesToBase64(record.sram) } : {}),
+  };
+  return JSON.stringify(value);
+};
+
+const parseSerializedEmulatorSave = (serialized: string): EmulatorSaveRecord => {
+  let value: Partial<SerializedEmulatorSave>;
+  try {
+    value = JSON.parse(serialized) as Partial<SerializedEmulatorSave>;
+  } catch (error) {
+    throw new Error("The selected file is not valid JSON.", { cause: error });
+  }
+  if (
+    value.format !== SAVE_FORMAT ||
+    typeof value.version !== "number" ||
+    !SUPPORTED_SAVE_FORMAT_VERSIONS.includes(value.version) ||
+    typeof value.gameId !== "string" ||
+    !value.gameId ||
+    typeof value.gameName !== "string"
+  ) {
+    throw new Error("The selected file is not a rom-weaver EmulatorJS save.");
+  }
+  const state = value.state === undefined ? undefined : base64ToBytes(value.state, "save-state");
+  const sram = value.sram === undefined ? undefined : base64ToBytes(value.sram, "SRAM");
+  if (!(state || sram)) throw new Error("The EmulatorJS save file contains no save-state or SRAM data.");
+  // Preserve an imported display label when present; otherwise use its game identity as the label.
+  return {
+    gameId: value.gameId,
+    gameName: value.gameName,
+    label: normalizeLabel(value.label, value.gameName),
+    ...(state ? { state } : {}),
+    ...(sram ? { sram } : {}),
+    updatedAt: Date.now(),
+  };
+};
+
+const createEmulatorSaveExport = (record: EmulatorSaveRecord): { blob: Blob; fileName: string } => {
+  const safeName = record.label.replace(/[^a-z0-9._-]+/gi, "-").replace(/^-+|-+$/g, "");
+  return {
+    blob: new Blob([serializeEmulatorSave(record)], { type: "application/json" }),
+    fileName: `${safeName || "emulator-save"}.rw-emulator-save.json`,
+  };
+};
+
+const parseEmulatorSaveFile = async (file: Blob): Promise<EmulatorSaveRecord> => {
+  if (file.size > MAX_IMPORT_BYTES) throw new Error("The EmulatorJS save file is too large.");
+  return parseSerializedEmulatorSave(await file.text());
+};
+
+const writeEmulatorSave = async (record: EmulatorSaveRecord): Promise<void> => {
+  const normalized = normalizeRecord(record);
+  if (!normalized) throw new Error("The EmulatorJS save record is incomplete.");
+  await writeRecord({ ...normalized, updatedAt: Date.now() });
+};
+
+const importEmulatorSave = async (file: Blob): Promise<EmulatorSaveRecord> => {
+  const record = await parseEmulatorSaveFile(file);
+  await writeEmulatorSave(record);
+  return record;
+};
+
+const normalizeSha1 = (value: unknown): string => {
+  if (typeof value !== "string") throw new Error("The emulator save import requires a SHA-1 checksum.");
+  const normalized = value.trim().toLowerCase();
+  if (!/^[a-f0-9]{40}$/.test(normalized)) {
+    throw new Error("The emulator save import requires a 40-character SHA-1 checksum.");
+  }
+  return normalized;
+};
+
+const isBlobLike = (value: unknown): value is Blob => {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as { arrayBuffer?: unknown; size?: unknown };
+  return typeof candidate.arrayBuffer === "function" && typeof candidate.size === "number";
+};
+
+const getImportSize = (value: unknown): number | undefined => {
+  if (isBlobLike(value)) return value.size;
+  if (value instanceof ArrayBuffer) return value.byteLength;
+  if (ArrayBuffer.isView(value)) return value.byteLength;
+  return undefined;
+};
+
+const validateImportSize = (size: number): void => {
+  if (!Number.isSafeInteger(size) || size <= 0) throw new Error("The uploaded emulator save is empty.");
+  if (size > MAX_IMPORT_BYTES) throw new Error("The uploaded emulator save is too large.");
+};
+
+const readImportBytes = async (value: unknown): Promise<Uint8Array> => {
+  const size = getImportSize(value);
+  if (size === undefined) throw new Error("The uploaded emulator save is not valid byte data.");
+  validateImportSize(size);
+
+  if (isBlobLike(value)) {
+    const bytes = copyBytes(await value.arrayBuffer());
+    if (!bytes) throw new Error("The uploaded emulator save is not valid byte data.");
+    validateImportSize(bytes.byteLength);
+    return bytes;
+  }
+  const bytes = copyBytes(value as ArrayBuffer | ArrayBufferView);
+  if (!bytes) throw new Error("The uploaded emulator save is not valid byte data.");
+  return bytes;
+};
+
+const normalizePendingText = (value: unknown, label: string, maxLength: number): string => {
+  if (typeof value !== "string" || !value.trim()) throw new Error(`The pending test save requires a ${label}.`);
+  const normalized = value.trim();
+  if (normalized.length > maxLength) throw new Error(`The pending test save ${label} is too long.`);
+  return normalized;
+};
+
+const copyPendingTestSave = (save: PendingTestSave): PendingTestSave => ({
+  bytes: new Uint8Array(save.bytes),
+  fileName: save.fileName,
+  ...(save.platform ? { platform: save.platform, gameId: save.gameId } : {}),
+  ...(save.romSha1 ? { romSha1: save.romSha1 } : {}),
+  updatedAt: save.updatedAt,
+  ...(save.slot ? { slot: save.slot } : {}),
+  ...(save.memoryOnly ? { memoryOnly: true } : {}),
+});
+
+const normalizePendingTestSave = (value: unknown): PendingTestSave | undefined => {
+  if (!value || typeof value !== "object") return undefined;
+  const candidate = value as Partial<PendingTestSave>;
+  const bytes = copyBytes(candidate.bytes);
+  if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_IMPORT_BYTES) return undefined;
+  if (
+    typeof candidate.fileName !== "string" ||
+    !candidate.fileName ||
+    candidate.fileName.length > MAX_LABEL_LENGTH ||
+    (candidate.platform !== undefined &&
+      (typeof candidate.platform !== "string" ||
+        !candidate.platform ||
+        candidate.platform.length > 128 ||
+        typeof candidate.gameId !== "string" ||
+        !candidate.gameId ||
+        candidate.gameId.length > MAX_LABEL_LENGTH)) ||
+    (candidate.romSha1 !== undefined && !/^[a-f0-9]{40}$/.test(candidate.romSha1)) ||
+    typeof candidate.updatedAt !== "number" ||
+    !Number.isFinite(candidate.updatedAt)
+  ) {
+    return undefined;
+  }
+  return {
+    bytes,
+    fileName: candidate.fileName,
+    ...(candidate.platform ? { platform: candidate.platform, gameId: candidate.gameId } : {}),
+    ...(candidate.romSha1 ? { romSha1: candidate.romSha1 } : {}),
+    updatedAt: candidate.updatedAt,
+  };
+};
+
+const stagePendingTestSave = async (input: {
+  data: Blob | ArrayBuffer | ArrayBufferView;
+  fileName: string;
+  platform?: string;
+  gameId?: string;
+  romSha1?: string;
+  slot?: PendingSaveSlot;
+}): Promise<PendingTestSave> => {
+  const slot = input.slot ?? "handoff";
+  const save: PendingTestSave = {
+    bytes: await readImportBytes(input.data),
+    fileName: normalizePendingText(input.fileName, "file name", MAX_LABEL_LENGTH),
+    ...(input.platform === undefined && input.gameId === undefined
+      ? {}
+      : {
+          platform: normalizePendingText(input.platform, "platform", 128),
+          gameId: normalizePendingText(input.gameId, "game ID", MAX_LABEL_LENGTH),
+        }),
+    ...(input.romSha1 === undefined ? {} : { romSha1: normalizeSha1(input.romSha1) }),
+    slot,
+    updatedAt: Date.now(),
+  };
+  if (!saveStorageEnabled) {
+    // With save storage off the held save MUST NOT outlive the page; Test warns that a reload loses it.
+    memoryPendingTestSaves.set(slot, copyPendingTestSave({ ...save, memoryOnly: true }));
+    await runTransaction(
+      "readwrite",
+      (store) => store.delete(PENDING_TEST_SAVE_KEYS[slot]),
+      PENDING_TEST_SAVE_STORE_NAME,
+    ).catch((error) =>
+      logger.warn("could not clear the stored held save", {
+        message: error instanceof Error ? error.message : String(error),
+        slot,
+      }),
+    );
+    return copyPendingTestSave({ ...save, memoryOnly: true });
+  }
+  memoryPendingTestSaves.delete(slot);
+  await runTransaction(
+    "readwrite",
+    (store) => store.put(copyPendingTestSave(save), PENDING_TEST_SAVE_KEYS[slot]),
+    PENDING_TEST_SAVE_STORE_NAME,
+  );
+  return copyPendingTestSave(save);
+};
+
+const readPendingSlot = async (slot: PendingSaveSlot): Promise<PendingTestSave | undefined> => {
+  const memory = memoryPendingTestSaves.get(slot);
+  if (memory) return copyPendingTestSave(memory);
+  const value = await readTransaction<unknown>(
+    (store) => store.get(PENDING_TEST_SAVE_KEYS[slot]),
+    PENDING_TEST_SAVE_STORE_NAME,
+  );
+  const save = normalizePendingTestSave(value);
+  return save ? copyPendingTestSave({ ...save, slot }) : undefined;
+};
+
+/** Every held save, newest first, so a caller can pick the one that fits and leave the rest held. */
+const readPendingTestSaves = async (): Promise<PendingTestSave[]> => {
+  const results = await Promise.allSettled(
+    (Object.keys(PENDING_TEST_SAVE_KEYS) as PendingSaveSlot[]).map(readPendingSlot),
+  );
+  const held = results.flatMap((result) => (result.status === "fulfilled" && result.value ? [result.value] : []));
+  // Memory-held saves survive unreadable storage. An enabled store surfaces failures when nothing is held.
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure && !held.length && saveStorageEnabled) throw failure.reason;
+  return held.sort((left, right) => right.updatedAt - left.updatedAt);
+};
+
+const readPendingTestSave = async (): Promise<PendingTestSave | undefined> => (await readPendingTestSaves())[0];
+
+/** Clears one slot, or both when none is named. */
+const clearPendingTestSave = async (slot?: PendingSaveSlot): Promise<void> => {
+  const slots = slot ? [slot] : (Object.keys(PENDING_TEST_SAVE_KEYS) as PendingSaveSlot[]);
+  const pendingMemory = new Map(slots.map((name) => [name, memoryPendingTestSaves.get(name)]));
+  const memoryOnly = slots.every((name) => pendingMemory.get(name) !== undefined);
+  try {
+    await runTransaction(
+      "readwrite",
+      (store) => {
+        for (const name of slots) store.delete(PENDING_TEST_SAVE_KEYS[name]);
+      },
+      PENDING_TEST_SAVE_STORE_NAME,
+    );
+  } catch (error) {
+    if (!memoryOnly) throw error;
+    logger.warn("could not clear the stored held save", {
+      message: error instanceof Error ? error.message : String(error),
+      slots,
+    });
+  }
+  for (const name of slots) {
+    if (memoryPendingTestSaves.get(name) === pendingMemory.get(name)) memoryPendingTestSaves.delete(name);
+  }
+};
+
+const importEmulatorSavePart = async ({ part, sha1, data }: EmulatorSavePartImport): Promise<EmulatorSaveRecord> => {
+  if (part !== "sram" && part !== "state") throw new Error("The emulator save part is not supported.");
+  const gameId = normalizeSha1(sha1);
+  const bytes = await readImportBytes(data);
+  return updatePart(
+    part,
+    {
+      data: bytes,
+      gameId,
+      gameName: gameId,
+      label: IMPORTED_SAVE_LABEL,
+    },
+    { preserveMetadata: true },
+  );
+};
+
+/**
+ * A dropped raw save is stored for its ROM so later progress persists. A ROM that already has stored SRAM
+ * MUST keep it, so the upload then only plays as a preview, as it does while save storage is off or fails.
+ */
+const loadDroppedSram = async (sha1: string, data: Uint8Array, label: string): Promise<"preview" | "stored"> => {
+  const gameId = normalizeSha1(sha1);
+  try {
+    if (saveStorageEnabled) {
+      // One transaction decides and writes, so an in-game save arriving meanwhile is never overwritten.
+      const { written } = await updatePartResult(
+        "sram",
+        { data, gameId, gameName: gameId, label },
+        { keepExisting: true },
+      );
+      if (written) {
+        clearEmulatorSavePreview(gameId);
+        logger.debug("stored dropped SRAM", { gameId, size: data.byteLength });
+        return "stored";
+      }
+    }
+  } catch (error) {
+    logger.warn("could not store dropped SRAM; previewing it instead", {
+      gameId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+  setEmulatorSavePreview(gameId, data);
+  logger.debug("previewing dropped SRAM", { gameId, saveStorageEnabled, size: data.byteLength });
+  return "preview";
+};
+
+const isSaveMessage = (value: unknown): value is EmulatorSaveMessage => {
+  if (!value || typeof value !== "object") return false;
+  const message = value as Partial<EmulatorSaveMessage>;
+  return message.source === MESSAGE_SOURCE && typeof message.kind === "string" && typeof message.gameId === "string";
+};
+
+type EmulatorSaveSession = {
+  frame: HTMLIFrameElement;
+  source: Window;
+  gameId: string;
+  origin: string;
+  active: boolean;
+};
+
+const isCurrentSession = (session: EmulatorSaveSession) =>
+  session.active && session.frame.isConnected && session.frame.contentWindow === session.source;
+
+const postToSession = (session: EmulatorSaveSession, message: unknown) => {
+  if (!isCurrentSession(session)) return;
+  // Opaque sandbox origins cannot be named as a postMessage target. The exact
+  // registered iframe window remains the authority in that case.
+  session.source.postMessage(message, session.origin === "null" ? "*" : session.origin);
+};
+
+const handleSaveMessage = async (event: MessageEvent<unknown>, session: EmulatorSaveSession) => {
+  if (
+    !isCurrentSession(session) ||
+    event.source !== session.source ||
+    event.origin !== session.origin ||
+    !isSaveMessage(event.data) ||
+    event.data.gameId !== session.gameId
+  )
+    return;
+  const message = event.data;
+  const preview = savePreviews.get(message.gameId);
+  if (preview && message.kind === "request-load-sram") {
+    postToSession(session, {
+      data: new Uint8Array(preview),
+      gameId: message.gameId,
+      kind: "load-sram",
+      source: MESSAGE_SOURCE,
+    });
+    return;
+  }
+  if (preview && message.kind === "save-sram") return;
+  if (!saveStorageEnabled) {
+    if (message.kind === "request-load-state" || message.kind === "request-load-sram") {
+      postToSession(session, {
+        data: null,
+        gameId: message.gameId,
+        kind: message.kind === "request-load-state" ? "load-state" : "load-sram",
+        source: MESSAGE_SOURCE,
+      });
+    }
+    return;
+  }
+  if (message.kind === "save-state" || message.kind === "save-sram") {
+    const data = copyBytes(message.data);
+    if (!data) return;
+    const update = {
+      data,
+      gameId: message.gameId,
+      gameName: message.gameName || message.gameId,
+      label: message.gameLabel || message.gameName || message.gameId,
+    };
+    if (message.kind === "save-state") await saveEmulatorState(update);
+    else await saveEmulatorSram(update);
+    return;
+  }
+  if (message.kind !== "request-load-state" && message.kind !== "request-load-sram") return;
+  const record = await readEmulatorSave(message.gameId);
+  const data = message.kind === "request-load-state" ? record?.state : record?.sram;
+  postToSession(session, {
+    data: data ? copyBytes(data) : null,
+    gameId: message.gameId,
+    kind: message.kind === "request-load-state" ? "load-state" : "load-sram",
+    source: MESSAGE_SOURCE,
+  });
+};
+
+/** Register only the mounted srcdoc player; disposing it revokes pending replies. */
+const registerEmulatorSaveBridge = (frame: HTMLIFrameElement, gameId: string): (() => void) => {
+  const host = frame.ownerDocument.defaultView;
+  const source = frame.contentWindow;
+  if (!(host && source)) return () => undefined;
+  const session: EmulatorSaveSession = {
+    frame,
+    source,
+    gameId,
+    origin: frame.hasAttribute("sandbox") && !frame.sandbox.contains("allow-same-origin") ? "null" : host.origin,
+    active: true,
+  };
+  const listener = (event: MessageEvent<unknown>) => {
+    void handleSaveMessage(event, session).catch((error) => {
+      logger.warn("EmulatorJS save bridge message failed", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    });
+  };
+  host.addEventListener("message", listener);
+  return () => {
+    session.active = false;
+    host.removeEventListener("message", listener);
+  };
+};
+
+const configureEmulatorSaveStorage = (enabled: boolean) => {
+  saveStorageEnabled = enabled;
+};
+
+export type { EmulatorSaveRecord, PendingTestSave };
+export {
+  clearPendingTestSave,
+  clearEmulatorSavePreview,
+  createEmulatorSaveExport,
+  configureEmulatorSaveStorage,
+  deleteEmulatorSave,
+  registerEmulatorSaveBridge,
+  importEmulatorSave,
+  importEmulatorSavePart,
+  listEmulatorSaves,
+  loadDroppedSram,
+  parseEmulatorSaveFile,
+  parseSerializedEmulatorSave,
+  readImportBytes,
+  readEmulatorSave,
+  readPendingTestSave,
+  readPendingTestSaves,
+  replaceEmulatorSaveSram,
+  setEmulatorSavePreview,
+  stagePendingTestSave,
+  serializeEmulatorSave,
+  writeEmulatorSave,
+};

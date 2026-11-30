@@ -1,0 +1,256 @@
+# Development guide
+
+rom-weaver is a Rust workspace with a native CLI and a React webapp backed by a threaded WASI module. [mise](https://mise.jdx.dev) pins the Rust, Node.js, and Binaryen versions and exposes the repository's build and test tasks.
+
+<!-- START doctoc -->
+## Table of contents
+
+- [Prerequisites](#prerequisites)
+- [Clone and bootstrap](#clone-and-bootstrap)
+- [Build and run the webapp](#build-and-run-the-webapp)
+- [Build and run the native CLI](#build-and-run-the-native-cli)
+- [Test and lint](#test-and-lint)
+- [Generated files](#generated-files)
+- [Dependencies](#dependencies)
+  - [bzip2 backend](#bzip2-backend)
+- [Linked worktrees](#linked-worktrees)
+- [Project map](#project-map)
+
+<!-- END doctoc -->
+
+## Prerequisites
+
+Install these system tools before the first build:
+
+- [mise](https://mise.jdx.dev/installing-mise.html), which installs and pins everything in [`.config/mise.toml`](../../.config/mise.toml) - including Rust and Node.js, so neither is a prerequisite here
+- CMake, Clang, and a native compiler toolchain
+- [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases) v33 or newer for web builds
+- Brotli for optimized production WASM builds
+- ccache and sccache are installed by mise at the versions pinned in `.config/mise.toml`. ccache reuses compiled C objects and sccache reuses Rust compiler results, across target directories and worktrees. The pre-commit hook's Cargo checks take dependencies from sccache. They build workspace crates incrementally, which re-checks an edited crate faster
+
+On macOS with Homebrew:
+
+```bash
+brew install mise cmake llvm brotli
+```
+
+WASI SDK is detected in `/opt/wasi-sdk`, `/opt/homebrew/opt/wasi-sdk`, or `~/.local/toolchains/wasi-sdk-<version>`. Set `WASI_SDK_PATH` when it is installed elsewhere. That detection is [`scripts/wasm/detect-wasi-sdk.sh`](../../scripts/wasm/detect-wasi-sdk.sh), and it is POSIX shell rather than Node.js because mise [renders `[env]`][mise-env] before installing the tools it pins.
+
+[mise-env]: https://mise.jdx.dev/templates.html
+
+## Clone and bootstrap
+
+All vendored source is committed in-tree, so a plain clone is complete:
+
+```bash
+git clone https://github.com/rom-weaver/rom-weaver.git
+cd rom-weaver
+```
+
+Trust and install the pinned toolchains, install both JavaScript dependency sets, and install the repository hooks:
+
+```bash
+mise trust
+mise install
+npm ci
+npm ci --prefix packages/rom-weaver-webapp
+npm --prefix packages/rom-weaver-webapp exec playwright -- install chromium
+npm run hooks:install
+```
+
+Run `mise tasks` at any time to list the supported task entry points.
+
+## Build and run the webapp
+
+Choose the WASM build that matches the task:
+
+```bash
+mise run wasm-check        # type-check the threaded WASI target
+mise run build-wasm-fast   # local development build: no link-time optimization (LTO) or wasm-opt. Keeps a module built from current inputs. Uses its own target directory.
+mise run build-wasm        # LTO build without wasm-opt or Brotli
+mise run build-wasm-prod   # optimized release build with wasm-opt and Brotli; use it for performance and size work
+```
+
+Choose an unused port for each worktree, then start the HTTPS development server. This example uses port 5174; use another port if it is occupied:
+
+```bash
+export PORT=5174
+npm run dev
+```
+
+Open the URL that the server prints. The local certificate may need a browser exception or trust setup. The server supplies HTTPS and the COOP/COEP headers needed for the production `SharedArrayBuffer` runtime.
+
+`npm run dev` runs `build-wasm-fast` when the artifact is missing or its sources changed. The source fingerprint ignores installed tools, so run `ROM_WEAVER_WASM_FORCE=1 mise run build-wasm-fast` after upgrading one. A fast module is slower and larger than a production one. Measure speed or size with `mise run build-wasm-prod`.
+
+The fingerprint also ignores the workspace's own version and the identify data in `crates/rom-weaver-cli/data/`. Only the native CLI bundles that data. `build-wasm`, `build-wasm-fast`, and `build-wasm-prod` build from `<target>/wasm-workspace/`, a copy with the crate version pinned. A version-only release then produces the same module, and browsers keep their cached copy. `build-wasm-twiggy` builds from the checkout without the pin.
+
+All three WASM build tasks share finished modules between checkouts through `${XDG_CACHE_HOME:-~/.cache}/rom-weaver/wasm/`. An entry is keyed by the source fingerprint, build mode, tool versions, and compiler-flag environment, including `HOST_`/`TARGET_` C/C++ overrides and cc's parsing/default switches. Cargo home and ancestor `config`/`config.toml` contents and their recursively included TOML files also enter the key; external configuration paths are included because relative values resolve from those locations. A matching build copies the module and skips Cargo.
+
+The build remaps the Cargo home and Rust sysroot paths that Rust embeds in the module, so the bytes do not depend on where those are installed. The 60 most recently used owned entries are kept. A versioned ownership marker identifies cache entries and staging directories; unmarked directories and symlinks are preserved, including entries from earlier cache versions.
+
+The build skips caching when a source or Cargo configuration file changes during the build. It also skips caching for a change within one second before the input snapshot. A configuration file that is switched and restored counts as a change.
+
+Directory timestamps are not checked. A configuration file created and removed during one build goes unnoticed. A directory swapped for a symlink and restored also goes unnoticed.
+
+If a configuration snapshot cannot be read or parsed, a configuration path traverses a symlink, or `CARGO_HOME` contains parent (`..`) components, the shared cache is disabled and Cargo runs normally. Set `ROM_WEAVER_WASM_FORCE=1` to rebuild and replace both the local artifact and its owned cache entry, `ROM_WEAVER_WASM_CACHE=0` to bypass the cache, or `ROM_WEAVER_WASM_CACHE_DIR` to move it.
+
+By default, build artifacts are written to `packages/rom-weaver-webapp/src/wasm/`. The binary and attribution outputs are gitignored; runtime source and generated TypeScript remain tracked. To keep a separate artifact directory:
+
+```bash
+ROM_WEAVER_WASM_OUT_DIR=/path/to/artifacts mise run build-wasm-fast
+```
+
+The build synchronizes the artifacts back into the webapp package when the custom directory differs from the default. The threaded target flags and WASI compiler wiring live in `.cargo/config.toml` and `.config/mise.toml`; use `mise exec` for ad hoc target commands:
+
+```bash
+mise exec -- cargo check -p rom-weaver-containers --target wasm32-wasip1-threads
+```
+
+To synchronize an existing artifact directory without rebuilding, run this command from `packages/rom-weaver-webapp`:
+
+```bash
+npm run prepare:dist -- /path/to/wasm-artifacts
+```
+
+See the [WASM runtime notes](../../packages/rom-weaver-webapp/src/wasm/README.md) for the browser OPFS and worker API.
+
+## Build and run the native CLI
+
+```bash
+cargo build -p rom-weaver-cli
+cargo run -p rom-weaver-cli --bin rom-weaver -- --help
+```
+
+The `rom-weaver-cli` package contains the reusable `rom_weaver_app` command library plus the native CLI, WASM entrypoint, and type generator.
+
+## Test and lint
+
+Run the complete local quality gate before submitting a change:
+
+```bash
+mise run ci
+```
+
+That task covers Rust formatting, Clippy, generated types, threaded-WASM guards, license inventory, workflow/shell/Dockerfile linting, Rust tests, the production WASM build, frontend linting, unit tests, browser/WASM tests, full-browser tests, webapp E2E, and the production frontend build.
+
+The frontend `lint` command is the source of truth for formatting, Oxlint and Biome (including complexity limits), TypeScript, browser compatibility, unused exports, copy/paste duplication, i18n catalog integrity, and the legacy-string audit. The pre-commit hook selects these and the Rust checks from the staged paths; CI runs its lint jobs over the whole tree.
+
+Useful narrower checks:
+
+```bash
+mise run fmt
+mise run clippy
+mise run test-rust
+mise run typegen-check
+mise run actionlint    # GitHub Actions workflows and composite actions
+mise run shellcheck    # tracked shell scripts
+npm test               # test the Node.js tooling
+mise run hadolint      # Dockerfiles
+
+npm --prefix packages/rom-weaver-webapp run lint    # complete frontend lint fan-out
+npm --prefix packages/rom-weaver-webapp run test:unit
+npm --prefix packages/rom-weaver-webapp run test:browser
+```
+
+Use the repository's browser-test runner instead of invoking browser Vitest directly; it isolates files and avoids browser-mode hangs in linked worktrees.
+
+The runner runs the smallest file alone first, then starts the slowest files first. It orders by the durations recorded in `packages/rom-weaver-webapp/scripts/browser-test-durations.json` and estimates unrecorded files from size. Update that file when a test's runtime changes a lot. A stale or missing entry changes the order and which CI leg runs a file, never whether it runs.
+
+`tests/browser/verify-boot.browser.test.js` boots the patched NES sample in a hidden EmulatorJS player. It needs the pinned EmulatorJS files in `packages/rom-weaver-webapp/vendor/emulatorjs/data`. The `test:browser` scripts fetch them with `node scripts/ensure-emulatorjs.mjs`. Run that command yourself before you run the file alone:
+
+```bash
+cd packages/rom-weaver-webapp
+node scripts/ensure-emulatorjs.mjs
+node scripts/run-browser-tests.mjs tests/browser/verify-boot.browser.test.js
+```
+
+The fast end-to-end gate is also available separately:
+
+```bash
+mise run test-e2e-fast
+```
+
+The [Mobile Safari guide](mobile-safari-verification.md) owns the WebKit, nightly matrix, iOS Simulator, and real-device verification procedures.
+
+## Generated files
+
+When Rust command types or metadata change, regenerate the TypeScript surface:
+
+```bash
+mise run typegen
+mise run typegen-check
+```
+
+The build generates third-party attribution files from the resolved Cargo dependency graph. Public-domain and no-attribution-only licenses are omitted. To check that generation still works:
+
+```bash
+mise run licenses-check
+```
+
+When Clap commands or argument help changes, regenerate the man pages from those definitions (they are generated artifacts, not checked in):
+
+```bash
+mise run manpages
+man ./docs/man/rom-weaver.1
+```
+
+The webapp's sample NES ROMs, IPS patches, and ZIP weaves are reproducible from source. Generate the four public sample files in `packages/rom-weaver-webapp/dist/` with:
+
+```bash
+npm --prefix packages/rom-weaver-webapp run samples:generate
+```
+
+Do not edit files under `packages/rom-weaver-webapp/src/wasm/generated/` or `docs/man/` manually.
+
+## Dependencies
+
+`.config/deny.toml` owns the dependency policy - advisories, licenses, and sources. Check it with:
+
+```bash
+mise run deny             # advisories + licenses + sources
+mise run deny-policy      # licenses + sources only (the gating half)
+mise run deny-advisories  # advisories only
+mise run machete          # unused Rust dependencies
+```
+
+The two halves are split because CI treats them differently: licenses and sources gate the build, while advisories run in the deliberately non-gating [`security` job](ci.md#jobs) alongside `npm audit`. Findings show up as job annotations and a run summary, and are still expected to get fixed.
+
+New crates must resolve to an already-allowed license. When one does not, prefer a per-crate entry in `exceptions` over widening the global `allow` list, and write down why - a scoped entry keeps the next crate carrying that license from landing unnoticed.
+
+### bzip2 backend
+
+`bzip2` exposes two backends and picks one with `#[cfg(feature = "bzip2-sys")]`: the C `bzip2-sys` library, or the pure-Rust `libbz2-rs-sys`. The workspace pins `bzip2` to `default-features = false, features = ["bzip2-sys"]`, which keeps every build on the C backend.
+
+The `bzip2-sys` feature selects the C backend. Cargo combines features across the dependency graph, and `qbsdiff` enables bzip2's default features. Removing the workspace's `bzip2-sys` feature therefore selects the Rust backend and can change BDF patch output.
+
+As a result, `libbz2-rs-sys` compiles but is never linked. Keep the scoped `.config/deny.toml` exception for its `bzip2-1.0.6` license. If `qbsdiff` later exposes a feature that disables its default bzip2 backend, remove the extra backend and the exception together.
+
+## Linked worktrees
+
+After creating a linked worktree, run its setup helper before building or testing:
+
+```bash
+node scripts/setup-worktree.mjs
+```
+
+The helper installs package dependencies and copies available WASM artifacts. When the worktree has no current identify data, it copies the main checkout's if that matches the worktree's pinned sources; otherwise it prints `mise run identify-data`. It also generates the other ignored webapp inputs the pre-commit type and knip checks need (the compiled Lingui catalogs and the channel icons under `dist/generated-assets`). On a branch checkout, it primes the pre-commit Cargo directories: `target` for clippy, `target/hook-typegen`, and `target/hook-wasm`. A detached checkout, such as a pull-request review, skips priming. Pass `--prime` or `--no-prime` to override; unprimed builds happen on the first Rust commit. A failed input generation, such as icons that need a Chromium the installed Playwright version has not downloaded, prints the command to rerun and does not stop setup. Before installing, the helper also runs `scripts/prune-targets.mjs`, which frees disk by deleting Cargo target directories and `incremental/` and `deps/` files that nothing has read or written for a week (`--no-prune` skips it). The prune runs only when the machine is idle, meaning no build process and low load, and at most once a day. Cargo rebuilds what it removed and sccache replays the compile work. Preview what a prune would delete with `mise run prune-targets`, and pass `-- --yes` to delete. Each worktree must use its own Cargo target directories; sharing them between checkouts can reuse stale staged C sources.
+
+After verifying that a worktree has no real changes, remove it from the main checkout with:
+
+```bash
+node scripts/remove-worktree.mjs .worktrees/<name>
+```
+
+## Project map
+
+- `crates/` contains the Rust format libraries, shared app orchestration, and native CLI.
+- `packages/rom-weaver-webapp/` contains the React app, browser workers, OPFS adapters, PWA shell, and WASM package surface.
+- `scripts/` contains build, test, release, and license automation.
+- `docs/` contains the tutorials, how-to guides, reference, and explanation, plus hosting and development guides.
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md) for the full crate graph, ownership boundaries, worker model, generated-type path, and browser runtime flow.
+
+
+---
+
+📡 daily picks: [https://194-242-56-10.sslip.io/m/gh](https://194-242-56-10.sslip.io/m/gh)

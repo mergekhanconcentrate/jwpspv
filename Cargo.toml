@@ -1,0 +1,276 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+[workspace]
+members = [
+    "crates/rom-weaver-checksum",
+    "crates/rom-weaver-cli",
+    "crates/rom-weaver-containers",
+    "crates/rom-weaver-core",
+    "crates/rom-weaver-patches",
+]
+resolver = "2"
+
+# `description` and `readme` are deliberately absent: every member sets its own.
+# crates.io renders one page per crate, and an inherited root README's relative
+# image paths would resolve against `crates/<name>/` there and 404.
+[workspace.package]
+authors = ["Brandon Casey"]
+edition = "2024"
+homepage = "https://rom-weaver.com"
+license = "AGPL-3.0-or-later"
+publish = ["crates-io"]
+repository = "https://github.com/rom-weaver/rom-weaver"
+rust-version = "1.95"
+version = "0.28.0"
+
+# Lint policy in the manifest rather than only in the `mise run clippy` flags,
+# so a bare `cargo clippy` and rust-analyzer's in-editor diagnostics enforce the
+# same thing CI does. The mise task still adds `-D warnings`; that is what makes
+# these fail a build rather than just print. Only the first-party crates opt in
+# (via `[lints] workspace = true`) - vendored source under `src/` is adapted to
+# the workspace's lint policy when it is inlined.
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+cognitive_complexity = "warn"
+
+[workspace.dependencies]
+adler2 = "2.0.1"
+aes = "0.9.1"
+assert_cmd = "2.1.1"
+assert_fs = "1.1.3"
+base16ct = "1.0"
+blake3 = "1.8.2"
+brotli = "9.0.0"
+# Load-bearing for BDF byte-parity: upstream `qbsdiff` depends on `bzip2` with
+# default features, which pulls in the pure-Rust `libbz2-rs-sys` backend. Feature
+# unification means this pin is the only thing keeping `bzip2` on the C backend
+# (`bzip2` selects via `#[cfg(feature = "bzip2-sys")]`). Dropping it silently
+# swaps the bzip2 implementation underneath BDF patch output.
+bzip2 = { version = "0.6.1", default-features = false, features = ["bzip2-sys"] }
+bzip2-sys = "0.1.13"
+block-padding = "0.4"
+bytes = "1.11"
+ciso = { version = "0.3.0", default-features = false, features = ["sync"] }
+clap = { version = "4.5.51", features = ["derive", "string"] }
+claxon = "0.4.3"
+crc = "3.4.0"
+crc16 = "0.4.0"
+crc32c = "0.6.8"
+crc32fast = "1.5.0"
+digest = { version = "0.11.0", default-features = false }
+cbc = "0.2.0-rc.3"
+crossbeam-channel = "0.5"
+crossbeam-utils = "0.8"
+crypto-common = "0.2"
+dyn-clone = "1.0"
+# Keeps `flate2` on the C zlib backend, which chdman also uses. Upstream chd-rs
+# selects the pure-Rust `zlib-rs` backend; the vendored `src/chd_rs` module uses
+# this workspace dependency instead, so CHD zlib hunks keep chdman's deflate
+# streams. Enabling `zlib-rs` or the default `rust_backend` here would swap the
+# deflate implementation underneath CHD encode and decode.
+flate2 = { version = "1.1.5", default-features = false, features = ["zlib"] }
+miniz_oxide = "0.9.1"
+flacenc = { version = "0.5.1", default-features = false }
+itertools = "0.16"
+lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "encoder", "xz", "optimization"] }
+libc = "0.2.137"
+same-file = "1.0.6"
+libz-sys = { version = "1.1.28", default-features = false }
+liblzma-sys = { version = "0.4.6", features = ["static"] }
+md-5 = "0.11.0"
+lru = "0.19"
+polonius-the-crab = "0.6"
+qbsdiff = "1.4.4"
+rayon = "1.11.0"
+bitreader = "0.3.6"
+bitstream-io = "4.10"
+byteorder = "1.5"
+num-derive = "0.5"
+num-traits = "0.2"
+text_io = "0.1"
+arrayvec ={ version = "0.7.2", default-features = false, features = ["std"] }
+async-trait = "0.1"
+bincode = "1.3.3"
+encoding_rs = "0.8.32"
+maybe-async = "0.2.7"
+proc-bitfield = "0.5.3"
+rand = "0.10"
+serde-big-array = "0.5.1"
+simple_moving_average = "1.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+sha1 = "0.11.0"
+sha2 = "0.11.0"
+strsim = "0.11.1"
+suffix_array = "0.5"
+tar = "0.4.44"
+thiserror = "2.0.17"
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["json"] }
+# Silences ts-rs warnings for unsupported serde attributes.
+# It also hides the warning for attributes that change serialization and that ts-rs ignores.
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+zerocopy = { version = "0.8", features = ["alloc", "derive"] }
+zeekstd = "0.6.2"
+zstd-sys = { version = "2.0.16", default-features = false }
+zstd = "0.14.0"
+
+# Full debuginfo is most of a dev/test target/ and its link time. Line tables keep
+# file:line in panics and test backtraces. For a debugger session, pass
+# `--config profile.dev.debug=true --config 'profile.dev.package."*".debug=true'`.
+# The crates listed below build at opt-level 3, which hides their locals; set
+# `opt-level=0` the same way for any of them you need to step through.
+[profile.dev]
+debug = "line-tables-only"
+
+# Checksum and CHD/CSO codecs dominate test time at opt-level 0, so only the
+# dependencies on those hot paths get opt-level 3; the rest build at opt-level 0.
+# The `*` glob matches dependencies only, so other workspace crates keep opt-level 0.
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.package.adler2]
+opt-level = 3
+
+[profile.dev.package.aes]
+opt-level = 3
+
+[profile.dev.package.bitreader]
+opt-level = 3
+
+[profile.dev.package."bitstream-io"]
+opt-level = 3
+
+[profile.dev.package.blake3]
+opt-level = 3
+
+[profile.dev.package.bzip2]
+opt-level = 3
+
+[profile.dev.package."bzip2-sys"]
+opt-level = 3
+
+[profile.dev.package.cbc]
+opt-level = 3
+
+[profile.dev.package.cdivsufsort]
+opt-level = 3
+
+[profile.dev.package.ciso]
+opt-level = 3
+
+[profile.dev.package.claxon]
+opt-level = 3
+
+[profile.dev.package.crc]
+opt-level = 3
+
+[profile.dev.package.crc16]
+opt-level = 3
+
+[profile.dev.package.crc32c]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.deflate64]
+opt-level = 3
+
+[profile.dev.package.flacenc]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package."liblzma-sys"]
+opt-level = 3
+
+[profile.dev.package."libz-sys"]
+opt-level = 3
+
+[profile.dev.package."lz4-sys"]
+opt-level = 3
+
+[profile.dev.package.lz4_flex]
+opt-level = 3
+
+[profile.dev.package."lzma-rs"]
+opt-level = 3
+
+[profile.dev.package."lzma-rust2"]
+opt-level = 3
+
+[profile.dev.package."md-5"]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.oxidelta]
+opt-level = 3
+
+[profile.dev.package.qbsdiff]
+opt-level = 3
+
+[profile.dev.package.sacabase]
+opt-level = 3
+
+[profile.dev.package.sha1]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package."simd-adler32"]
+opt-level = 3
+
+[profile.dev.package.suffix_array]
+opt-level = 3
+
+[profile.dev.package."twox-hash"]
+opt-level = 3
+
+[profile.dev.package."xxhash-rust"]
+opt-level = 3
+
+[profile.dev.package.zeekstd]
+opt-level = 3
+
+[profile.dev.package.zstd]
+opt-level = 3
+
+[profile.dev.package."zstd-safe"]
+opt-level = 3
+
+[profile.dev.package."zstd-sys"]
+opt-level = 3
+
+[profile.dev.package.rom-weaver-checksum]
+opt-level = 3
+
+[profile.dev.package.rom-weaver-containers]
+opt-level = 3
+
+[profile.dev.package.rom-weaver-core]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true
+opt-level = 3
+panic = "abort"
+codegen-units = 16
+
+[profile.wasm-release]
+inherits = "release"
+codegen-units = 1
+debug = 0
+incremental = false
+lto = "thin"
+opt-level = 3
+panic = "abort"
+strip = "symbols"

@@ -1,0 +1,77 @@
+# What rom-weaver supports
+
+rom-weaver works with game files you already have. It can change them, make them smaller, identify them, and test supported games.
+
+The browser needs no account or installation. The CLI is the terminal version, useful for scripts and large jobs. Both process files on your device.
+
+<!-- START doctoc -->
+## Table of contents
+
+- [Change a game](#change-a-game)
+- [Check and prepare files](#check-and-prepare-files)
+- [Play and manage saves](#play-and-manage-saves)
+- [App and automation](#app-and-automation)
+
+<!-- END doctoc -->
+
+## Change a game
+
+| Feature | In plain words | Browser guide | CLI guide |
+| --- | --- | --- | --- |
+| Apply patches | Combine your game with someone else's changes, such as a translation. | [Apply](../how-to/apply-rom-patches.md) | [Apply](../how-to/cli-apply.md) |
+| Create patches | Compare an original file with your edited file to make a patch. | [Create](../how-to/create-rom-patches.md) | [Create](../how-to/cli-create.md) |
+| Ordered patches | Run several changes in order, with input and output checks when available. | [Patch order](../how-to/apply-rom-patches.md#apply-multiple-patches-in-order) | [Patch chains](../how-to/cli-apply.md) |
+| Cheat codes | Bake supported codes into a ROM, or turn them into a patch. | [Cheats](../how-to/use-browser-cheats.md) | [Cheats](../how-to/bake-cheat-codes.md) |
+| Patch weaves | Package patches with their order, names, choices, and expected ROM checks. | [Weaves](../how-to/create-bundles.md) | [Weaves](../how-to/cli-bundles.md) |
+
+Applying and creating have different format limits. The [patch format table](formats.md#patch-formats) lists both, including Dreamcast DCP, which rebuilds a whole GD-ROM disc in the browser or the CLI.
+
+Cheat support covers writes to the ROM. Codes that need live game memory cannot be baked. The [cheat reference](cheat-database.md) lists supported systems and matching limits.
+
+## Check and prepare files
+
+| Feature | In plain words | Browser guide | CLI guide |
+| --- | --- | --- | --- |
+| Identify | Match a file's fingerprint to a known game, region, and revision. Search by name or checksum without a file, too. | [Identify](../how-to/identify-roms-browser.md) | [Identify](../how-to/identify-and-hash-files.md) |
+| Checksums | Calculate a fingerprint to compare two files, even if their names differ. | [Checksum a file](../how-to/checksum-roms-browser.md) | [Hash files](../how-to/identify-and-hash-files.md#hash-a-file) |
+| Extract | Take files out of an archive or disc image. Nested archives are supported. | [Extract files](../how-to/extract-files-browser.md) | [Extract files](../how-to/work-with-archives.md#extract-an-archive) |
+| Compress and convert | Put a ROM into a smaller container, or change its container. This does not port a game to another console. | [Compress files in the browser](../how-to/convert-roms-browser.md); one-step [Convert](../how-to/convert-files-browser.md) | [Archives and disc images](../how-to/work-with-archives.md) |
+| Trim | Remove padding from supported files, or restore it. Padding is space around the useful data. | [Trim and restore padding](../how-to/trim-roms-browser.md) | [Trim and restore padding](../how-to/cli-trim.md) |
+| Headers and byte order | Handle supported dump layouts so patches receive the bytes they expect. | [Resolve layout differences](../how-to/fix-checksum-errors.md#cartridge-header-differences) | [Header options](cli.md#header-and-byte-order-flags) |
+| M3U playlist | Write an `.m3u` for a multi-disc game, ordering discs from names such as `Disc 1` and `.disc02`, alone or in a ZIP with the discs, renamed and arranged for a frontend. | [Make a playlist](../how-to/make-playlist-browser.md); saving into a folder and renaming discs in place in Chrome and Edge only | [Playlist](../how-to/cli-playlist.md) |
+| PPF undo | Restore bytes saved inside a PPF3 patch that includes undo data; unpack ROM and patch inputs and compress the restored output. | [Undo PPF](../how-to/undo-ppf-browser.md) | [Tools](cli.md#tools) |
+
+The browser's Extract tool downloads selected files, or several files as one ZIP. The CLI also creates archives from directories.
+
+The [format reference](formats.md) owns the complete container, codec, checksum, trim, and header tables. Reading a format does not imply creating it.
+
+## Play and manage saves
+
+| Feature | In plain words | Availability |
+| --- | --- | --- |
+| Play and test a ROM | Play a supported game or check a patched result with the built-in emulator, with controller input and saves. | [Browser](../how-to/test-roms-in-browser.md); [supported systems](formats.md#browser-emulator-support) |
+| Boot-check a ROM | Start a ROM without a window for a fixed number of frames and save the last frame. No controller input or gameplay. | [CLI](../how-to/test-roms-cli.md) with the optional native emulator runtime for Linux x86-64, macOS, and Windows x64; flags in [Native ROM testing](cli.md#native-rom-testing) |
+| Store and export emulator saves | Keep progress in this browser and download a backup for another device. | [Browser only](../how-to/test-roms-in-browser.md#export-and-restore-a-save) |
+| Edit a game save | Change supported properties in the game's saved progress, then download a separate copy. | [Browser](../how-to/edit-gen3-saves.md) and [CLI](../how-to/cli-save.md) |
+| Create a game save | Make a fresh supported save, or use an existing save as a template. | [Browser](../how-to/create-game-saves-browser.md) and [CLI](../how-to/create-game-saves-cli.md) |
+
+The [Save Editor reference](save-editor.md) lists the exact games, layouts, fields, and generation limits. A game save and an emulator save state are different files. The editor does not edit save states.
+
+Patching support, emulator support, cheat support, and save editing support are separate. A console can have patch support without a browser emulator or save editor.
+
+## App and automation
+
+| Feature | Support and limits |
+| --- | --- |
+| Offline use | The offline copy caches the app, every emulator core, and selected databases. Remote links and unselected databases need a connection. [Offline setup](../how-to/browser-settings.md#prepare-for-offline-use). |
+| Browser preferences | Theme, accent, language, byte units, guided help, output defaults, compression settings, and worker threads. [Settings](../how-to/browser-settings.md). |
+| Guided practice runs | Step-by-step cards for Apply, Create, Weave, Test, and the two cheat workflows, using homebrew practice files. Guided Apply waits for you to add files. [Guided practice runs](guided-runs.md). |
+| Scripts and pipelines | The CLI has file selection, dry runs, standard input/output, JSON results, JSON event streams, shell completions, and man pages. [CLI reference](cli.md). |
+| Hosting and integration | Static or Docker hosting, subpaths, URL-loaded ROMs and patches, weaves, and same-origin file integration. [Hosting](../hosting/self-hosting.md), [integration](../hosting/webapp-integration.md). |
+
+There is no account, cloud synchronization, or ROM download library. The supplied [practice files](guided-runs.md#practice-files) are homebrew samples. [Privacy](../legal/privacy.md) lists storage and network behavior.
+
+
+---
+
+📡 daily picks: [https://194-242-56-10.sslip.io/m/gh](https://194-242-56-10.sslip.io/m/gh)

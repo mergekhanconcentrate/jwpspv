@@ -1,0 +1,983 @@
+/* 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh */
+/* File cards */
+.rw-app .cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-l);
+}
+.rw-app .patch-cards {
+  gap: var(--sp-l);
+}
+.rw-app .card {
+  /* An integrated drawer (drawers.css) bleeds to the card edge with these. */
+  --card-pad: var(--sp-m);
+  --card-r: var(--r-m);
+  --card-gap: var(--sp-s);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--card-gap);
+  padding: var(--card-pad);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--card-r) var(--card-r) var(--card-end-radius, var(--card-r)) var(--card-end-radius, var(--card-r));
+  transition:
+    gap 0.16s var(--ease),
+    border-color 0.15s,
+    background 0.15s;
+  animation: card-in 0.35s var(--ease) backwards;
+}
+.rw-app .card:nth-child(2) {
+  animation-delay: 0.05s;
+}
+.rw-app .card:nth-child(3) {
+  animation-delay: 0.1s;
+}
+.rw-app .card:nth-child(4) {
+  animation-delay: 0.15s;
+}
+.rw-app .workflow-body.quiet .card {
+  animation: none;
+}
+/* Patch checks and ROM identification use these verdict borders. */
+.rw-app .card.ok {
+  border-color: color-mix(in oklab, var(--verified) 42%, var(--seam));
+}
+.rw-app .card.warn {
+  border-color: color-mix(in oklab, var(--care) 55%, var(--seam));
+}
+.rw-app .card.bad {
+  border-color: color-mix(in oklab, var(--fault) 48%, var(--seam));
+}
+
+/* Keep actions aligned with the name when descriptions wrap. */
+.rw-app .card-top {
+  display: flex;
+  gap: var(--sp-m);
+  align-items: flex-start;
+  min-width: 0;
+}
+.rw-app .card-name {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-xs);
+  align-items: flex-start;
+  min-width: 0;
+}
+.rw-app .card-meta {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  max-width: 100%;
+  margin-inline-start: 0;
+}
+.rw-app .patch-card-meta-controls {
+  display: contents;
+}
+.rw-app .card-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-s);
+  align-items: flex-end;
+  /* Center taller buttons on the name line. */
+  margin-block-start: calc((1.3 * clamp(0.8rem, 1.1vw + 0.55rem, 1.06rem) - var(--ctrl-h)) / 2);
+}
+.rw-app .card-btns {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+}
+.rw-app .handle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--ctrl-h);
+  height: var(--ctrl-h);
+  padding: 0;
+  color: var(--ink-3);
+  appearance: none;
+  touch-action: none;
+  cursor: grab;
+  background: var(--well);
+  border: 1px solid var(--seam-strong);
+  border-radius: 6px;
+  transition:
+    color 0.15s,
+    border-color 0.15s;
+}
+.rw-app .phandle {
+  grid-auto-flow: column;
+  gap: var(--sp-xs);
+  width: auto;
+  min-width: var(--ctrl-h);
+  padding-inline: 5px;
+  user-select: none;
+}
+.rw-app .phandle-number {
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--ink-2);
+  text-decoration: underline dotted;
+  text-decoration-color: var(--ink-4);
+  text-underline-offset: 3px;
+}
+.rw-app .phandle-input {
+  width: var(--ctrl-h);
+  min-width: 0;
+  padding-inline: 2px;
+  text-align: center;
+  -moz-appearance: textfield;
+  appearance: textfield;
+  cursor: text;
+}
+.rw-app .phandle-input::-webkit-inner-spin-button,
+.rw-app .phandle-input::-webkit-outer-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.rw-app .handle svg {
+  width: calc(var(--ctrl-h) * 0.6);
+  height: calc(var(--ctrl-h) * 0.6);
+}
+.rw-app .handle:focus-visible {
+  color: var(--thread-text);
+  border-color: var(--thread);
+}
+@media (hover: hover) {
+  .rw-app .handle:hover:not(:disabled) {
+    color: var(--thread-text);
+    border-color: var(--thread);
+  }
+}
+/* Touch devices need active feedback because they lack hover. */
+.rw-app .handle:active:not(:disabled) {
+  color: var(--thread-text);
+  background: color-mix(in oklab, var(--thread) 12%, var(--well));
+  border-color: var(--thread);
+}
+.rw-app .handle:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.rw-app .nmline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.rw-app .nm {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: clamp(0.8rem, 1.1vw + 0.55rem, 1.06rem);
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+/* Preserve complete patch names. */
+.rw-app .patch-cards .nm {
+  display: inline;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+/* Green Identify mark beside a name the lookup database matched. */
+.rw-app .nmline .nm-identified {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--verified);
+}
+.rw-app .nmline .nm-identified svg {
+  width: 16px;
+  height: 16px;
+}
+.rw-app .nm .nm-folder {
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.rw-app .fsize {
+  flex: none;
+  font-size: var(--badge-fs);
+  color: var(--weft);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.rw-app .patch-desc {
+  clear: both;
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+/* Editing replaces the description and spans the card width. */
+.rw-app .patch-desc-line.is-editing {
+  clear: both;
+  width: 100%;
+  min-width: 0;
+}
+.rw-app .tag {
+  padding: 2px 6px;
+  font-size: 0.66rem;
+  font-weight: 650;
+  color: var(--ink-2);
+  white-space: nowrap;
+  border: 1px solid var(--seam-strong);
+  border-radius: 4px;
+}
+.rw-app .tag.fmt {
+  color: var(--thread-text);
+  border-color: color-mix(in oklab, var(--thread) 40%, var(--seam-strong));
+}
+.rw-app .rm {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--ctrl-h);
+  height: var(--ctrl-h);
+  padding: 0;
+  color: var(--ink-3);
+  appearance: none;
+  cursor: pointer;
+  background: var(--well);
+  border: 1px solid var(--seam-strong);
+  border-radius: 6px;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background 0.15s;
+}
+.rw-app .rm:active {
+  color: var(--fault);
+  background: color-mix(in oklab, var(--fault) 8%, transparent);
+  border-color: color-mix(in oklab, var(--fault) 40%, transparent);
+}
+@media (hover: hover) {
+  .rw-app .rm:hover {
+    color: var(--fault);
+    background: color-mix(in oklab, var(--fault) 8%, transparent);
+    border-color: color-mix(in oklab, var(--fault) 40%, transparent);
+  }
+}
+.rw-app .rm.replace:active {
+  color: var(--thread-text);
+  background: color-mix(in oklab, var(--thread) 8%, transparent);
+  border-color: color-mix(in oklab, var(--thread) 40%, transparent);
+}
+@media (hover: hover) {
+  .rw-app .rm.replace:hover {
+    color: var(--thread-text);
+    background: color-mix(in oklab, var(--thread) 8%, transparent);
+    border-color: color-mix(in oklab, var(--thread) 40%, transparent);
+  }
+}
+/* Remove user-agent padding so icon glyphs center. */
+.rw-app .copy,
+.rw-app .cue-copy,
+.rw-app .notice .x,
+.dlg-x,
+.rw-app .cancel,
+.rw-app .stage-cancel,
+.rw-app .info-btn {
+  padding: 0;
+}
+.rw-app .rm svg {
+  width: calc(var(--ctrl-h) * 0.47);
+  height: calc(var(--ctrl-h) * 0.47);
+}
+/* Overlay state labels so toggling never shifts the row. */
+.rw-app .patch-enable {
+  display: inline-flex;
+  flex: none;
+  gap: var(--sp-s);
+  align-items: center;
+  padding: 5px;
+  margin-block: -5px;
+  margin-inline: -5px 4px;
+  cursor: pointer;
+}
+.rw-app .patch-enable input[type="checkbox"] {
+  --sw-w: 30px;
+  --sw-h: 18px;
+  --sw-thumb: 14px;
+  --sw-pad: 1px;
+  --sw-travel: 12px;
+}
+.rw-app .patch-enable .switch-state {
+  display: inline-grid;
+  font-size: calc(var(--badge-fs) * 0.85);
+  line-height: 1;
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+.rw-app .patch-enable .switch-state b {
+  grid-area: 1 / 1;
+  font-weight: 600;
+}
+.rw-app .patch-enable .switch-state .on {
+  color: var(--thread-text);
+}
+.rw-app .patch-enable input:checked ~ .switch-state .off,
+.rw-app .patch-enable input:not(:checked) ~ .switch-state .on {
+  visibility: hidden;
+}
+.rw-app .target-grp {
+  display: inline-flex;
+  gap: var(--sp-xs);
+  align-items: center;
+  font-size: var(--badge-fs);
+  color: var(--weft);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.rw-app .target-grp > svg {
+  flex: none;
+  width: 0.92rem;
+  height: 0.92rem;
+  color: var(--thread-text);
+}
+.rw-app .target-grp.bad {
+  color: var(--fault);
+}
+.rw-app .target-grp.bad > svg {
+  color: var(--fault);
+}
+/* a disabled patch de-emphasises its track selection like the rest of the card */
+.rw-app .card.is-disabled .target-grp {
+  color: var(--ink-3);
+}
+.rw-app .card.is-disabled .target-grp > svg {
+  color: var(--ink-4);
+}
+.rw-app .meta-target-static {
+  color: inherit;
+}
+.rw-app .meta-target-select {
+  min-height: 24px;
+  padding: 0 13px 0 1px;
+  margin: 0;
+  font: inherit;
+  font-size: var(--dropdown-fs, inherit);
+  line-height: 1.35;
+  color: inherit;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+/* The arrow overlaps the select's end edge (fields.css), so the text needs padding.
+   The underline and arrow mark a borderless select as a dropdown. */
+.rw-app .target-grp > .dropdown-select > select.meta-target-select {
+  padding-inline-end: 14px;
+  border-bottom: 1px dashed color-mix(in oklab, currentcolor 45%, transparent);
+}
+.rw-app .ptgt-chev {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--ink-4);
+}
+.rw-app .meta-target-select:focus-visible {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.rw-app .meta-fmt {
+  font-size: calc(var(--badge-fs) * 0.92);
+  color: var(--thread-text);
+}
+.rw-app .card-meta .meta-fmt::before {
+  margin-inline-end: 7px;
+  color: var(--ink-4);
+  content: "·";
+}
+.rw-app .card-meta :is(.fsize, .meta-fmt) + .target-grp::before {
+  color: var(--ink-4);
+  content: "·";
+}
+.rw-app .cks > .cks-head .rb,
+.rw-app .fsize,
+.rw-app .meta-fmt {
+  display: inline-flex;
+  align-items: center;
+}
+.rw-app .meta-ic {
+  gap: 4px;
+}
+.rw-app .meta-ic svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  opacity: 0.75;
+}
+.rw-app .meta-ic::before {
+  margin-inline-end: 3px;
+}
+.rw-app .meta-author {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.rw-app .patch-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  transition: grid-template-rows 0.16s var(--ease);
+}
+.rw-app .patch-body-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-height: 0;
+  overflow: clip;
+}
+/* An integrated drawer bleeds past the body to reach the card edge. */
+.rw-app .patch-body-inner:has(> .cks.is-integrated) {
+  overflow: visible;
+}
+/* Keep disabled patches editable while visually de-emphasizing them. */
+.rw-app .card.is-disabled {
+  background: color-mix(in oklab, var(--plate-2) 60%, var(--chassis));
+  border-color: var(--seam-strong);
+  border-style: dashed;
+}
+/* Desaturate instead of reducing opacity to preserve text contrast. */
+.rw-app .card.is-disabled .nm {
+  color: var(--ink-3);
+}
+.rw-app .card.is-disabled .patch-desc {
+  margin-block-start: 6px;
+  color: var(--ink-4);
+}
+.rw-app .card.is-disabled .fsize {
+  color: var(--ink-3);
+}
+.rw-app .card.is-disabled .meta-fmt {
+  color: var(--ink-3);
+  border-color: var(--seam);
+}
+.rw-app .card.is-disabled .handle {
+  color: var(--ink-4);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .patch-body,
+  .rw-app .card {
+    transition: none;
+  }
+}
+.rw-app .patch-off-note {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--care);
+}
+.rw-app .patch-off-note svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+/* Use a darker amber in light mode to preserve 4.5:1 contrast. */
+:root[data-theme="light"] .patch-off-note {
+  color: #7a5300;
+}
+
+.rw-app .verdict {
+  display: inline-flex;
+  gap: var(--sp-xs);
+  align-items: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.rw-app .verdict.ok {
+  color: var(--verified);
+  text-decoration: underline 1px dashed color-mix(in oklab, var(--verified) 60%, transparent);
+  text-underline-offset: 4px;
+}
+.rw-app .verdict.bad {
+  color: var(--fault);
+}
+.rw-app .verdict svg {
+  width: 14px;
+  height: 14px;
+}
+.rw-app .verdict.ok svg {
+  animation: pop 0.35s var(--ease);
+}
+
+/* Extraction tree - one guide line per level with a node on each row. The recessed
+   surface belongs to the drawer, so rows carry no background of their own and there
+   are no stacked pill corners to notch where they meet. */
+.rw-app .tree {
+  display: flex;
+  flex-direction: column;
+  /* Cancel the drawer's shared inset so the rows use the full body box: the inline
+     10px is `.cks-inner`'s padding, the 4px/2px block is `.taskbody`'s. */
+  padding-block: 1px 2px;
+  margin: -4px -10px -2px;
+}
+.rw-app .tree-row {
+  --tree-x: calc(10px + var(--d, 0) * 10px);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0 var(--sp-m);
+  align-items: baseline;
+
+  min-height: 21px;
+  padding-block: 1px;
+  padding-inline: var(--tree-x) 10px;
+  font-size: 0.78rem;
+}
+/* The guide line runs down the parent's node column; the last child at a depth stops
+   it at its own node so the branch reads as closed. */
+.rw-app .tree-row:not([data-depth="0"])::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--tree-x) - 7px);
+  width: 1px;
+  content: "";
+  background: var(--seam-strong);
+}
+.rw-app .tree-row.is-last::before {
+  inset-block-end: 50%;
+}
+.rw-app .tree-row:not([data-depth="0"])::after {
+  position: absolute;
+  inset-block-start: calc(50% - 1px);
+  inset-inline-start: calc(var(--tree-x) - 6px);
+  width: 7px;
+  height: 1px;
+  content: "";
+  background: var(--seam-strong);
+}
+.rw-app .tree-name {
+  position: relative;
+  min-width: 0;
+  padding-inline-start: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+/* The node rides the name, so it holds the text baseline at any row height. */
+.rw-app .tree-name::before {
+  position: absolute;
+  inset-block-start: 0.45em;
+  inset-inline-start: 1px;
+  width: 5px;
+  height: 5px;
+  content: "";
+  background: var(--seam-strong);
+  border-radius: 50%;
+}
+.rw-app .tree-row.is-leaf .tree-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+.rw-app .tree-row.is-leaf .tree-name::before {
+  background: var(--thread);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--thread) 22%, transparent);
+}
+.rw-app .tree-size {
+  color: var(--ink-3);
+  text-align: end;
+}
+.rw-app .tree-row.is-leaf .tree-size {
+  color: var(--weft);
+}
+.rw-app .tree-time {
+  min-width: 42px;
+  color: var(--thread-text);
+  text-align: end;
+}
+
+/* State reads without colour: the glyph and the word carry it (WCAG 1.4.1). */
+.rw-app .identify-state {
+  display: inline-flex;
+  gap: var(--sp-xs);
+  align-items: baseline;
+  white-space: nowrap;
+}
+.rw-app .identify-state-glyph {
+  font-weight: 700;
+}
+.rw-app .identify-member {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rw-app .identify-candidate-lead {
+  padding: 0 var(--sp-m) var(--sp-s);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Manual checksum search: the file-free alternative to the drop zone. In the
+   Apply hero it is the quiet second door after the drop target. In step 2 it is
+   the one-line refine row under an expectation card. */
+.rw-app .identify-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s) var(--sp-l);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-m);
+}
+.rw-app .identify-search--hero,
+.rw-app .drop-tray,
+.rw-app .identify-search--section {
+  padding: var(--sp-m);
+  margin-block-start: -1px;
+  background: var(--plate);
+  border: 1px dashed var(--seam);
+  border-block-start-style: solid;
+  border-end-start-radius: var(--r-l);
+  border-end-end-radius: var(--r-l);
+}
+@media (max-width: 720px) and (max-height: 800px) {
+  .rw-app .simple-hero.is-empty .identify-search--hero {
+    gap: 4px;
+    padding-block: 6px;
+  }
+}
+/* Apply's hero hands its bottom corners to the shared footer. */
+.rw-app .step.is-input:has(> .step-body > .identify-search--hero) .drop.hero,
+.rw-app .step.is-input:has(> .step-body > .drop-tray) .drop.hero {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+/* The hero MUST reserve space for its attached tray, as it does for the checksum form. */
+.rw-app .step.is-input.is-empty:has(> .step-body > .drop-tray) {
+  --hero-extra-h: 120px;
+}
+/* The same attached footer, holding one or more labelled rows: the save
+   editor's emulator saves, or Test's staged save. */
+.rw-app .drop-tray {
+  display: grid;
+  padding: 0;
+}
+.rw-app .drop-tray-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s) var(--sp-l);
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  padding: var(--sp-m);
+}
+.rw-app .drop-tray-row + .drop-tray-row {
+  border-block-start: 1px solid var(--seam-soft);
+}
+.rw-app .drop-tray-label {
+  display: inline-flex;
+  flex: 0 1 11rem;
+  gap: var(--sp-s);
+  align-items: center;
+  min-width: 0;
+  font-weight: 650;
+}
+.rw-app .drop-tray-label svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+.rw-app .drop-tray-control {
+  display: flex;
+  flex: 1 1 20rem;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.rw-app .drop-tray-control > .select {
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 24rem;
+}
+.rw-app .emulator-pending-file {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: var(--sp-xs);
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  padding-block: 2px;
+  padding-inline: 10px 2px;
+  font-size: 0.82rem;
+  background: var(--well);
+  border: 1px solid var(--seam-soft);
+  border-radius: 999px;
+}
+.rw-app .emulator-pending-file .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rw-app .emulator-pending-discard {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--ctrl-h);
+  height: var(--ctrl-h);
+  color: var(--ink-3);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+}
+.rw-app .emulator-pending-discard svg {
+  width: 14px;
+  height: 14px;
+}
+@media (hover: hover) {
+  .rw-app .emulator-pending-discard:hover {
+    color: var(--ink);
+    background: var(--plate-2);
+  }
+}
+.rw-app .emulator-pending-discard:active {
+  color: var(--ink);
+  background: var(--plate-2);
+}
+.rw-app .save-editor-records {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.rw-app .drop-tray-note {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-3);
+  text-align: end;
+}
+/* Narrow rows wrap their control under the label, so it starts at the label's edge. */
+@media (max-width: 720px) {
+  .rw-app .drop-tray-control {
+    justify-content: flex-start;
+  }
+  .rw-app .drop-tray-note {
+    text-align: start;
+  }
+}
+.rw-app .identify-search--compact {
+  margin-block-start: -1px;
+  background: var(--plate);
+  border: 1px dashed var(--seam-strong);
+  border-block-start-style: solid;
+  border-end-start-radius: var(--r-m);
+  border-end-end-radius: var(--r-m);
+}
+.rw-app .identify-search--section,
+.rw-app .identify-search--compact {
+  margin-block-end: var(--sp-m);
+}
+.rw-app .identify-search-label {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-weight: 650;
+}
+.rw-app .identify-search-row {
+  position: relative;
+  display: flex;
+  flex: 1 1 20rem;
+  gap: var(--sp-s);
+  align-items: center;
+}
+.rw-app .identify-search-input {
+  flex: 1 1 8rem;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+/* The no-file sample reuses the onboarding sample link's look and 44px
+   target, set inside the empty box's end; the row's centering places it
+   vertically. It shows only while the box is empty, so typed text never runs
+   under it. The inset keeps its text about as far from the box's end as
+   the placeholder sits from its start. */
+.rw-app .identify-search-sample {
+  position: absolute;
+  inset-inline-end: 10px;
+}
+/* One orange-dot prompt per hero: the practice-ROM link below the drop zone
+   keeps the knot, so this sibling reads as a plain helper link. */
+.rw-app .identify-search-sample .sample-tutorial-start-knot {
+  display: none;
+}
+/* On a phone the sample link drops under the field, so the field keeps its
+   whole width for the placeholder. */
+@media (max-width: 720px), (max-width: 860px) and (max-height: 520px) {
+  .rw-app .identify-search-row {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .rw-app .identify-search-input {
+    box-sizing: border-box;
+    flex-basis: 100%;
+  }
+  .rw-app .identify-search-sample {
+    position: static;
+  }
+}
+.rw-app .identify-search-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--fault);
+}
+.rw-app .identify-search-status {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-3);
+}
+/* A name search answers under the row: the titles it found, then the releases
+   of the chosen title. Both lists take the full width because the row above
+   them is flex-wrapped, and both scroll inside a bounded box so a long answer
+   never pushes the rest of the step out of view. */
+.rw-app .identify-search-results-head {
+  display: flex;
+  flex-basis: 100%;
+  gap: var(--sp-s);
+  align-items: center;
+  justify-content: space-between;
+}
+.rw-app .identify-search-results-label {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.rw-app .identify-search-back {
+  flex: none;
+}
+.rw-app .identify-search-results {
+  flex-basis: 100%;
+  max-height: 16rem;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-s);
+}
+.rw-app .identify-search-result {
+  display: block;
+}
+.rw-app .identify-search-result + .identify-search-result {
+  border-block-start: 1px solid var(--seam-soft);
+}
+.rw-app .identify-search-result-btn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: baseline;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: var(--ctl);
+  padding: var(--sp-s);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.rw-app .identify-search-result-btn--selected {
+  background: var(--plate-2);
+}
+.rw-app .identify-search-result-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rw-app .identify-search-result-meta {
+  font-size: 0.8rem;
+  color: var(--ink-3);
+}
+.rw-app .identify-search-result-components {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  min-width: 0;
+}
+.rw-app .identify-search-result-component {
+  display: grid;
+  gap: var(--sp-2xs);
+  min-width: 0;
+}
+.rw-app .identify-search-result-checksum-details .identify-search-result-component + .identify-search-result-component {
+  padding-block-start: var(--sp-2xs);
+  border-block-start: 1px solid var(--seam);
+}
+.rw-app .identify-search-result-component-name {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.rw-app .identify-search-checks-option {
+  display: flex;
+  flex-basis: 100%;
+  gap: var(--sp-s);
+  align-items: center;
+  min-height: var(--ctl);
+  font-size: 0.8rem;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.rw-app .identify-search-checks-option input {
+  accent-color: var(--ink-2);
+}
+.rw-app .identify-search-result-checksum-details {
+  display: grid;
+  gap: var(--sp-2xs);
+  padding: var(--sp-s);
+  border-block-start: 1px solid var(--seam);
+}
+.rw-app .identify-search-result-checksum-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2xs) var(--sp-s);
+  min-width: 0;
+}
+.rw-app .identify-search-result-checksum {
+  display: inline-flex;
+  gap: var(--sp-s);
+  min-width: 0;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.rw-app .identify-search-result-checksum-label {
+  flex: none;
+  color: var(--ink-3);
+}
+.rw-app .identify-search-result-checksum .mono {
+  min-width: 0;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .rw-app .identify-search-result-btn:hover {
+    background: var(--plate-2);
+  }
+}
+/* Touch browsers get no hover, so the press itself supplies the feedback. */
+.rw-app .identify-search-result-btn:active {
+  background: var(--plate-2);
+}

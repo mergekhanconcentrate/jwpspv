@@ -1,0 +1,381 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+# WASM builds use scripts/wasm/build-app.mjs and the target flags in .cargo/config.toml.
+# Compiler wrappers and SDK discovery MUST work before mise installs Node.js.
+
+[tools]
+# WASI SDK stays off PATH so its clang cannot replace the native compiler.
+#   - twiggy: no binary releases (`cargo install` when needed for size analysis).
+node = "24.18.0"
+# Fresh toolchains need these components for formatting and Clippy checks.
+rust = { version = "1.97.1", components = "rustfmt,clippy" }
+# The GitHub backend includes Binaryen's Linux arm64 release assets.
+"github:WebAssembly/binaryen" = "version_129"
+"aqua:EmbarkStudios/cargo-deny" = "0.20.2"
+"github:bnjbvr/cargo-machete" = "0.9.1"
+# Version is the release tag: nextest's repo prefixes tags with the crate name.
+"github:nextest-rs/nextest" = "cargo-nextest-0.9.140"
+"github:obi1kenobi/cargo-semver-checks" = "0.46.0"
+"aqua:rhysd/actionlint" = "1.7.12"              # workflow linting (shellcheck-aware)
+"aqua:koalaman/shellcheck" = "0.11.0"           # shell script linting (also backs actionlint's `run:` checks)
+"aqua:hadolint/hadolint" = "2.14.0"             # Dockerfile linting
+# Ubuntu's 0.7.7 cannot cache rustc calls that carry --remap-path-prefix, which the WASM build passes.
+"aqua:mozilla/sccache" = "0.17.0"
+# A release binary spares jobs that set `ccache` an apt index refresh.
+"github:ccache/ccache" = "4.14.3"
+
+# cargo-mutants publishes no aarch64 macOS build; the x86_64 one runs under Rosetta.
+"github:sourcefrog/cargo-mutants" = { version = "27.1.0", platforms = { macos-arm64 = { asset_pattern = "cargo-mutants-x86_64-apple-darwin.tar.gz" } } }
+"cargo:cargo-fuzz" = "0.13.2"
+"cargo:kani-verifier" = "0.68.0"
+"github:taiki-e/cargo-llvm-cov" = "0.9.0"
+
+[env]
+# SDK discovery MUST use system tools because [env] renders before tool installation.
+# An absent SDK leaves native tasks usable; WASM build tasks report the missing toolchain.
+WASI_SDK_PATH = "{{ exec(command='sh ' ~ config_root ~ '/scripts/wasm/detect-wasi-sdk.sh') }}"
+WASI_SYSROOT = "{{ env.WASI_SDK_PATH }}/share/wasi-sysroot"
+WASI_CLANG = "{{ env.WASI_SDK_PATH }}/bin/clang"
+WASI_CLANGXX = "{{ env.WASI_SDK_PATH }}/bin/clang++"
+WASI_AR = "{{ env.WASI_SDK_PATH }}/bin/llvm-ar"
+WASI_RANLIB = "{{ env.WASI_SDK_PATH }}/bin/llvm-ranlib"
+WASI_STRIP = "{{ env.WASI_SDK_PATH }}/bin/llvm-strip"
+
+# cc-rs toolchain wiring for C/C++ dependencies (liblzma, libarchive, ...).
+# Single-threaded target.
+# The `ccache ` prefix resolves to empty when ccache is absent, mirroring the
+# CC/CMAKE_C_COMPILER_LAUNCHER policy below. `tools = true` lets every ccache
+# lookup in this file see the pinned copy.
+CC_wasm32_wasip1 = { value = "{{ exec(command='command -v ccache >/dev/null 2>&1 && printf \"ccache \" || true') }}{{ env.WASI_CLANG }} --sysroot={{ env.WASI_SYSROOT }}", tools = true }
+CXX_wasm32_wasip1 = { value = "{{ exec(command='command -v ccache >/dev/null 2>&1 && printf \"ccache \" || true') }}{{ env.WASI_CLANGXX }} --sysroot={{ env.WASI_SYSROOT }}", tools = true }
+AR_wasm32_wasip1 = "{{ env.WASI_AR }}"
+RANLIB_wasm32_wasip1 = "{{ env.WASI_RANLIB }}"
+CFLAGS_wasm32_wasip1 = "-msimd128"
+CXXFLAGS_wasm32_wasip1 = "-msimd128"
+
+# Threaded target. CC/CXX point at the wrapper scripts that normalize the target
+# triple and force-include the liblzma threading shim; they read WASI_CLANG/
+# WASI_CLANGXX/WASI_SYSROOT from the env above.
+CC_wasm32_wasip1_threads = "{{ config_root }}/scripts/wasm/wasm32-wasip1-threads-cc.sh"
+CXX_wasm32_wasip1_threads = "{{ config_root }}/scripts/wasm/wasm32-wasip1-threads-cxx.sh"
+AR_wasm32_wasip1_threads = "{{ env.WASI_AR }}"
+RANLIB_wasm32_wasip1_threads = "{{ env.WASI_RANLIB }}"
+CFLAGS_wasm32_wasip1_threads = "-matomics -mbulk-memory -msimd128"
+CXXFLAGS_wasm32_wasip1_threads = "-matomics -mbulk-memory -msimd128"
+
+# sccache owns incremental reuse, so disable Cargo incremental builds. Resolve
+# the wrapper dynamically: an empty value builds normally on hosts without
+# sccache instead of breaking every Cargo invocation. `tools = true` puts the
+# pinned sccache ahead of any system copy on PATH. The larger cache avoids
+# churn across worktrees. The pre-commit hook's .config/mise.hook.toml clears
+# CARGO_INCREMENTAL so edited workspace crates rebuild incrementally.
+RUSTC_WRAPPER = { value = "{{ exec(command='command -v sccache || true') | trim }}", tools = true }
+CARGO_INCREMENTAL = { value = "{{ exec(command='test -n \"$CI\" || command -v sccache >/dev/null 2>&1 && echo 0 || echo 1') | trim }}", tools = true }
+# Read the process value so parent worktree defaults cannot replace the limit.
+SCCACHE_CACHE_SIZE = "{{ get_env(name='SCCACHE_CACHE_SIZE', default='100G') }}"
+
+# cc-rs can inherit RUSTC_WRAPPER, but ccache reuses C objects across worktree paths.
+# Cross builds MUST set CC_<target>/CXX_<target> when the host compiler is unsuitable.
+CC = { value = "{{ exec(command='command -v ccache >/dev/null 2>&1 && echo ccache cc || true') | trim }}", tools = true }
+CXX = { value = "{{ exec(command='command -v ccache >/dev/null 2>&1 && echo ccache c++ || true') | trim }}", tools = true }
+
+# CMake needs its own compiler launcher; it does not inherit cc-rs's wrapper.
+# ccache rewrites paths below the main checkout so worktrees can share compiled C objects.
+#
+# CCACHE_BASEDIR MUST be absolute or empty, including outside a Git checkout.
+# CCACHE_NOHASHDIR allows reuse but debug paths can name an earlier build's staged sources.
+#
+# libarchive's build script passes the launcher on every configure, so existing build trees follow it.
+CMAKE_C_COMPILER_LAUNCHER = { value = "{{ exec(command='command -v ccache || command -v sccache || true') | trim }}", tools = true }
+CCACHE_BASEDIR = "{{ exec(command='d=$(git -C \\'' ~ config_root ~ '\\' rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && dirname \"$d\" || true') | trim }}"
+CCACHE_NOHASHDIR = "1"
+
+# --- Tasks ----------------------------------------------------------------
+
+[tasks.identify-data]
+description = "Fetch pinned OpenGood data and build ignored identify packs"
+run = "node {{ config_root }}/scripts/ensure-identify-data.mjs"
+
+[tasks.wasm-check]
+description = "Type-check the threaded WASM target (containers lib)"
+run = "cargo check -p rom-weaver-containers --target wasm32-wasip1-threads --lib"
+
+[tasks.build-wasm]
+description = "Build the threaded WASM app module with LTO, without wasm-opt/brotli"
+depends = ["identify-data"]
+# Release C builds add -O3 -flto=thin on top of the lean check-time CFLAGS above.
+# These mirror build-wasm-prod's flags; scripts/wasm/build-app.mjs holds the
+# shared build body so only this CFLAGS block differs between the two tasks.
+env.CFLAGS_wasm32_wasip1 = "-msimd128 -O3 -flto=thin"
+env.CXXFLAGS_wasm32_wasip1 = "-msimd128 -O3 -flto=thin"
+env.CFLAGS_wasm32_wasip1_threads = "-matomics -mbulk-memory -msimd128 -O3 -flto=thin"
+env.CXXFLAGS_wasm32_wasip1_threads = "-matomics -mbulk-memory -msimd128 -O3 -flto=thin"
+run = "node {{ config_root }}/scripts/wasm/build-app.mjs dev"
+
+[tasks.build-wasm-prod]
+description = "Build the threaded WASM app module with wasm-opt and brotli (CI/release)"
+depends = ["identify-data"]
+# Release C builds add -O3 -flto=thin on top of the lean check-time CFLAGS above.
+# Same flags as build-wasm; the prod-only wasm-opt + brotli tail lives in
+# scripts/wasm/build-app.mjs, selected by the `prod` argument.
+env.CFLAGS_wasm32_wasip1 = "-msimd128 -O3 -flto=thin"
+env.CXXFLAGS_wasm32_wasip1 = "-msimd128 -O3 -flto=thin"
+env.CFLAGS_wasm32_wasip1_threads = "-matomics -mbulk-memory -msimd128 -O3 -flto=thin"
+env.CXXFLAGS_wasm32_wasip1_threads = "-matomics -mbulk-memory -msimd128 -O3 -flto=thin"
+run = "node {{ config_root }}/scripts/wasm/build-app.mjs prod"
+
+[tasks.build-wasm-fast]
+description = "Build the threaded WASM app module without LTO or wasm-opt, with a quality-1 brotli sidecar (local development and pre-push bundle checks; size and speed are not representative). Keeps a module in the output directory that was built from the current inputs"
+depends = ["identify-data"]
+# Its own target directory keeps these flags from invalidating the release build's Cargo output.
+env.CARGO_TARGET_DIR = "{{ config_root }}/target/wasm-fast"
+env.CARGO_PROFILE_WASM_RELEASE_LTO = "off"
+env.CARGO_PROFILE_WASM_RELEASE_CODEGEN_UNITS = "16"
+env.CARGO_PROFILE_WASM_RELEASE_OPT_LEVEL = "1"
+env.CFLAGS_wasm32_wasip1 = "-msimd128 -O1"
+env.CXXFLAGS_wasm32_wasip1 = "-msimd128 -O1"
+env.CFLAGS_wasm32_wasip1_threads = "-matomics -mbulk-memory -msimd128 -O1"
+env.CXXFLAGS_wasm32_wasip1_threads = "-matomics -mbulk-memory -msimd128 -O1"
+# Quality 1 is cheap to recompute, so skip the sidecar cache.
+env.ROM_WEAVER_BROTLI_CACHE = "0"
+run = "node {{ config_root }}/scripts/wasm/build-app.mjs fast"
+
+[tasks.build-wasm-twiggy]
+description = "Build an unoptimized, symbol-rich WASM module for twiggy analysis"
+depends = ["identify-data"]
+env.CARGO_PROFILE_WASM_RELEASE_STRIP = "none"
+env.CARGO_PROFILE_WASM_RELEASE_DEBUG = "true"
+run = "node {{ config_root }}/scripts/wasm/build-twiggy.mjs"
+
+# --- Quality gate ---------------------------------------------------------
+# Single source of truth for the checks shared by lefthook (pre-commit) and CI.
+# lefthook keeps its `glob` gating and just delegates the `run` to these tasks.
+
+[tasks.fmt]
+description = "Check Rust formatting"
+run = "cargo fmt --package rom-weaver-checksum --package rom-weaver-cli --package rom-weaver-containers --package rom-weaver-core --package rom-weaver-patches --check"
+
+[tasks.clippy]
+description = "Lint the workspace with clippy (warnings are errors)"
+depends = ["identify-data"]
+run = "cargo clippy --workspace --all-targets --all-features --no-deps -- -D warnings"
+
+[tasks.typegen]
+description = "Regenerate TypeScript bindings from Rust"
+depends = ["identify-data"]
+run = "cargo run -p rom-weaver-cli --features typescript-types --example rom-weaver-typegen -- --write"
+
+[tasks.typegen-check]
+description = "Verify TypeScript bindings are up to date"
+depends = ["identify-data"]
+run = "cargo run -p rom-weaver-cli --features typescript-types --example rom-weaver-typegen -- --check"
+
+[tasks.manpages]
+description = "Regenerate CLI man pages from Clap definitions"
+depends = ["identify-data"]
+run = "cargo run -p rom-weaver-cli --example generate_manpages -- --write"
+
+[tasks.licenses]
+description = "Generate a build-time third-party attribution bundle"
+depends = ["identify-data"]
+run = "node {{ config_root }}/scripts/build-license-bundle.mjs"
+
+[tasks.licenses-check]
+description = "Verify the build-time third-party attribution bundle"
+depends = ["identify-data"]
+run = "node {{ config_root }}/scripts/check-license-bundle.mjs"
+
+[tasks.deny]
+description = "Check Rust dependencies for advisories, licenses, and unknown sources"
+# Policy lives in .config/deny.toml. This gates what enters the tree; `licenses-check`
+# above generates the attribution bundle for what already did.
+#
+# Split into two halves because CI treats them differently: policy violations
+# are authored by us and gate the build, advisories arrive on their own and
+# only warn. Locally you want both, which is what this task still runs.
+depends = ["deny-policy", "deny-advisories"]
+
+[tasks.deny-policy]
+description = "Check Rust dependencies for disallowed licenses and unknown sources"
+run = "cargo deny --config {{ config_root }}/.config/deny.toml check licenses sources"
+
+[tasks.deny-advisories]
+description = "Check Rust dependencies for security advisories"
+run = "cargo deny --config {{ config_root }}/.config/deny.toml check advisories"
+
+[tasks.machete]
+description = "Find unused Rust dependencies"
+# Heuristic source scan, so confirmed false positives are recorded per-crate
+# under [package.metadata.cargo-machete] with a reason rather than suppressed
+# globally. --skip-target-dir keeps it off build artifacts.
+#
+# Paths are explicit because cargo-machete walks directories rather than
+# workspace members. The workspace crates stay covered; bump these paths if
+# another source checkout is added outside crates/.
+run = """cargo-machete --skip-target-dir \
+  crates \
+ """
+
+[tasks.semver-checks]
+description = "Check published crates for accidental breaking API changes"
+depends = ["identify-data"]
+# Unpublished crates have no baseline; the release workflow checks and skips them.
+# This local task compares the whole workspace without that per-crate guard.
+run = "cargo semver-checks check-release --workspace"
+
+[tasks.test-rust]
+description = "Run the Rust workspace test suite"
+depends = ["identify-data"]
+# nextest schedules the run phase (per-test processes, better parallelism);
+# it does not execute doctests, so those keep a plain `cargo test --doc` pass -
+# dropping them would silently shrink the suite. The `rom-weaver-typegen` and
+# `rom-weaver-app` example targets in rom-weaver-cli set `required-features`, and
+# a plain `--workspace` run neither builds nor runs them, so they are named
+# explicitly (`--example`) beside `--lib --bins --tests`, which keeps the rest of
+# the workspace's targets selected. The two features are enabled for the whole
+# invocation, and the doctest pass repeats the same feature set. Cargo
+# feature-unifies per invocation, so every crate compiles once. The nextest run
+# holds the workspace's tests plus the examples' 18.
+run = [
+  "cargo nextest run --workspace --features rom-weaver-cli/typescript-types,rom-weaver-cli/wasm-app --lib --bins --tests --example rom-weaver-typegen --example rom-weaver-app",
+  "cargo test --quiet --doc --workspace --features rom-weaver-cli/typescript-types,rom-weaver-cli/wasm-app",
+]
+
+[tasks.coverage-rust]
+description = "Run the Rust workspace tests under llvm-cov and emit HTML + lcov coverage"
+depends = ["identify-data"]
+# Requires cargo-llvm-cov + the llvm-tools-preview component. llvm-cov recompiles
+# the workspace with instrumentation into its own target subdir, so this does not
+# reuse the normal `cargo test` artifacts - run it on demand, not in the gate.
+# Collect once with --no-report, then emit both formats from the same profdata.
+run = "node {{ config_root }}/scripts/coverage-rust.mjs"
+
+[tasks.actionlint]
+description = "Lint GitHub Actions workflows and composite actions"
+# Catches undefined action inputs, bad expressions, and (via the pinned
+# shellcheck above) issues in `run:` scripts. Workflow bugs otherwise only
+# surface as a failed run minutes after a push, so this belongs in the
+# pre-commit hook.
+run = "actionlint"
+
+[tasks.docs-lint]
+description = "Lint owned Markdown documentation"
+run = "npm run docs:lint"
+
+[tasks.shellcheck]
+description = "Lint shell scripts"
+# The Node.js tooling is covered by `npm test`; the handful of scripts that
+# stay in shell - the container entrypoint, the installer, and the wasm
+# compiler wrappers - are exec-shaped and still need a static analyzer.
+# -x follows `source` directives so the wasm cc/cxx wrappers are checked
+# against the fragment they share; -P SCRIPTDIR resolves those relative paths
+# from each script's own directory, which is how the wrappers actually run.
+run = "node {{ config_root }}/scripts/lint-tracked.mjs '*.sh' -- shellcheck -x -P SCRIPTDIR"
+
+[tasks.whitespace]
+description = "Check for whitespace errors, skipping vendored third-party trees"
+run = "node {{ config_root }}/scripts/check-whitespace.mjs"
+
+[tasks.hadolint]
+description = "Lint Dockerfiles"
+run = "node {{ config_root }}/scripts/lint-tracked.mjs '*Dockerfile' '*Dockerfile.*' -- hadolint --config .config/hadolint.yaml"
+
+[tasks.thread-guards]
+description = "Fail on threaded-WASM suppression regressions"
+run = "node {{ config_root }}/scripts/check-thread-guards.mjs"
+
+[tasks.prune-targets]
+description = "Preview pruning stale Cargo target dirs in every worktree (pass --yes to delete)"
+run = "node {{ config_root }}/scripts/prune-targets.mjs"
+
+[tasks.dev]
+description = "Run the webapp dev server"
+run = "npm --prefix packages/rom-weaver-webapp run dev --"
+
+[tasks.preview]
+description = "Preview the built webapp"
+run = "npm --prefix packages/rom-weaver-webapp run preview --"
+
+[tasks.test-e2e-fast]
+description = "Run CLI, WASM, browser, and real webapp E2E checks in parallel"
+run = "npm --prefix packages/rom-weaver-webapp run test:e2e:fast"
+
+[tasks.test-e2e-nightly]
+description = "Run exhaustive CLI/WASM interaction matrices plus WebKit and webapp E2E"
+run = "npm --prefix packages/rom-weaver-webapp run test:e2e:nightly"
+
+[tasks.test-e2e-ios]
+description = "Generate the archive corpus and serve the iOS matrix over HTTPS on the LAN"
+run = "npm --prefix packages/rom-weaver-webapp run test:e2e:ios --"
+
+[tasks.ci]
+description = "Run the full local quality gate (mirrors CI)"
+depends = ["fmt", "clippy", "typegen-check", "wasm-check", "thread-guards", "quality-architecture", "quality-selection", "licenses-check", "deny", "machete", "actionlint", "docs-lint", "shellcheck", "hadolint", "test-rust", "build-wasm-prod"]
+run = "node {{ config_root }}/scripts/run-ci.mjs"
+
+# Benchmarks are not part of `ci`: they need a corpus of real disc images, which
+# is not redistributable and so cannot live in the repository. Point BENCH_CORPUS
+# at your own. See docs/development/performance.md.
+[tasks.bench-chd]
+description = "Benchmark CHD compress/extract against chdman (needs BENCH_CORPUS, hyperfine, chdman)"
+run = "node {{ config_root }}/scripts/bench-disc-tools.mjs --suite chd --corpus '{{ env.BENCH_CORPUS }}'"
+
+[tasks.bench-rvz]
+description = "Benchmark RVZ compress/extract against dolphin-tool (needs BENCH_CORPUS, hyperfine, dolphin-tool)"
+run = "node {{ config_root }}/scripts/bench-disc-tools.mjs --suite rvz --corpus '{{ env.BENCH_CORPUS }}'"
+
+[tasks.bench-7z]
+description = "Benchmark 7z LZMA2 compress/extract against 7zz (needs BENCH_CORPUS, hyperfine, 7zz)"
+run = "node {{ config_root }}/scripts/bench-disc-tools.mjs --suite 7z --corpus '{{ env.BENCH_CORPUS }}'"
+
+[tasks.bench-zip]
+description = "Benchmark zip deflate compress/extract against Info-ZIP (needs BENCH_CORPUS, hyperfine, zip/unzip)"
+run = "node {{ config_root }}/scripts/bench-disc-tools.mjs --suite zip --corpus '{{ env.BENCH_CORPUS }}'"
+
+[tasks.quality-architecture]
+description = "Check Cargo direction, test targets, shared errors and browser ownership"
+run = "node {{ config_root }}/scripts/quality-architecture.mjs"
+
+[tasks.quality-guardrails]
+description = "Review verification weakening against a merge base (pass BASE)"
+run = "node {{ config_root }}/scripts/quality-trusted-guardrails.mjs"
+
+[tasks.quality-selection]
+description = "Verify feature-gated and browser test target selection"
+run = "node {{ config_root }}/scripts/quality-test-selection.mjs"
+
+[tasks.quality-mutation]
+description = "Mutation evidence: broad, diff BASE, or list"
+run = "node {{ config_root }}/scripts/quality-mutation.mjs"
+
+[tasks.quality-fuzz]
+description = "Bounded owned-parser fuzzing: smoke or deep"
+run = "node {{ config_root }}/scripts/quality-fuzz.mjs"
+
+[tasks.quality-reference]
+description = "Verify native extraction against frozen pinned reference bytes"
+run = "node {{ config_root }}/scripts/quality-reference.mjs"
+
+[tasks.quality-regression-proof]
+description = "Prove an exact regression test fails behaviorally at base and passes at head"
+run = "node {{ config_root }}/scripts/quality-regression-proof.mjs"
+
+[tasks.quality-diff-coverage]
+description = "Report measured/unmeasured changed lines: BASE LCOV..."
+run = "node {{ config_root }}/scripts/quality-diff-coverage.mjs"
+
+[tasks.quality-sanitizer]
+description = "Native ASan and verified vendored libarchive ASan/UBSan"
+run = "node {{ config_root }}/scripts/quality-sanitizer.mjs"
+
+[tasks.quality-miri]
+description = "Compatible core ownership/byte helpers under Miri, two seeds"
+run = "node {{ config_root }}/scripts/quality-miri.mjs"
+
+[tasks.quality-kani]
+description = "Bounded proof of production chunk planning"
+run = "node {{ config_root }}/scripts/quality-kani.mjs"
+
+[tasks.coverage-rust-branch]
+description = "Opt-in nightly branch coverage with the same explicit target selections"
+depends = ["identify-data"]
+run = "node {{ config_root }}/scripts/coverage-rust.mjs --branch"

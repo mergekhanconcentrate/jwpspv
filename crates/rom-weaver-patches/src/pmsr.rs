@@ -1,0 +1,934 @@
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{BufReader, Cursor, Read, Seek, SeekFrom, Write},
+    path::Path,
+};
+
+use tracing::{debug, trace};
+
+use crc32fast::Hasher;
+use rayon::prelude::*;
+use rom_weaver_core::{
+    FormatDescriptor, IoOp, IoResultExt, OperationContext, OperationFamily, OperationReport,
+    PatchApplyRequest, PatchCapabilities, PatchCreateRequest, PatchHandler, PatchValidateRequest,
+    ProbeConfidence, Result, RomWeaverError, SharedThreadPool, ThreadCapability,
+};
+
+use crate::shared::checked::checked_add;
+use crate::shared::endpoints::{PatchEndpointSide, PatchEndpointVariant, attach_patch_endpoints};
+use crate::shared::labeled_parser::LabeledFileParser;
+use crate::shared::runs::{AdjacentRun, merge_adjacent_runs};
+use crate::shared::threading::{
+    chunk_count_for_len_checked, parallel_per_record_capability, run_with_optional_pool,
+    scan_create_chunks,
+};
+use crate::yay0::{YAY0_MAGIC, decode_yay0};
+
+const PMSR_MAGIC: &[u8; 4] = b"PMSR";
+const PMSR_HEADER_SIZE: usize = 8;
+/// Minimum on-disk bytes for a single record: a u32 offset plus a u32 length.
+const PMSR_MIN_RECORD_BYTES: u64 = 8;
+const PMSR_IO_BUFFER_SIZE: usize = 64 * 1024;
+const CREATE_SCAN_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+const PAPER_MARIO_USA10_CRC32: u32 = 0xA7F5CD7E;
+const PAPER_MARIO_USA10_FILE_SIZE: u64 = 41_943_040;
+
+pub struct PmsrPatchHandler {
+    descriptor: &'static FormatDescriptor,
+}
+
+impl PmsrPatchHandler {
+    pub const fn new(descriptor: &'static FormatDescriptor) -> Self {
+        Self { descriptor }
+    }
+}
+
+impl PatchHandler for PmsrPatchHandler {
+    fn descriptor(&self) -> &'static FormatDescriptor {
+        self.descriptor
+    }
+
+    fn probe(&self, _patch_path: &Path) -> ProbeConfidence {
+        ProbeConfidence::Extension
+    }
+
+    fn parse(&self, patch_path: &Path, _context: &OperationContext) -> Result<OperationReport> {
+        let patch = parse_pmsr_file(patch_path)?;
+        let mut report = OperationReport::succeeded(
+            OperationFamily::Patch,
+            Some(self.descriptor.name.to_string()),
+            "parse",
+            format!(
+                "parsed {} patch with {} record(s); expected source CRC32 0x{PAPER_MARIO_USA10_CRC32:08X}",
+                self.descriptor.name,
+                patch.records.len()
+            ),
+            Some(100.0),
+            None,
+        );
+        // The output only grows to cover the highest record (min bound); the
+        // exact result depends on the source length, so no output size/checksum.
+        let output = PatchEndpointSide {
+            min_size: (patch.min_target_size > 0).then_some(patch.min_target_size),
+            ..PatchEndpointSide::default()
+        };
+        attach_patch_endpoints(
+            &mut report,
+            self.descriptor.name,
+            vec![PatchEndpointVariant::new(
+                PatchEndpointSide::sized(PAPER_MARIO_USA10_FILE_SIZE)
+                    .with_checksum("crc32", format!("{PAPER_MARIO_USA10_CRC32:08x}")),
+                output,
+            )],
+        );
+        Ok(report)
+    }
+
+    fn apply(
+        &self,
+        request: &PatchApplyRequest,
+        context: &OperationContext,
+    ) -> Result<OperationReport> {
+        let patch_path = crate::require_single_patch_file(&request.patches, self.descriptor.name)?;
+        debug!(
+            format = self.descriptor.name,
+            patch = %patch_path.display(),
+            "pmsr patch apply start"
+        );
+        let patch = parse_pmsr_file(patch_path)?;
+        let validate_source = context.validate_source_checks();
+
+        if validate_source {
+            validate_paper_mario_source(&request.input)?;
+        }
+
+        let source_len = fs::metadata(&request.input)?.len();
+        let output_len = patch.min_target_size.max(source_len);
+        crate::ensure_plausible_output_size(
+            self.descriptor.name,
+            output_len,
+            source_len,
+            patch_path,
+        )?;
+
+        if let Some(parent) = request.output.parent() {
+            fs::create_dir_all(parent).io_op(IoOp::CreateDir, parent)?;
+        }
+        let thread_capability = parallel_per_record_capability(patch.records.len());
+        let records_non_overlapping = pmsr_records_are_non_overlapping(&patch, output_len)?;
+        let in_memory = crate::can_apply_sparse_in_memory(
+            context,
+            source_len,
+            output_len,
+            patch.records.len(),
+            crate::SPARSE_STREAMING,
+        );
+        trace!(
+            format = self.descriptor.name,
+            records = patch.records.len(),
+            source_len,
+            output_len,
+            in_memory,
+            records_non_overlapping,
+            "pmsr parsed; apply path chosen"
+        );
+        let execution = if in_memory {
+            let mut execution = context.plan_threads(thread_capability.clone());
+            let mut output_bytes = fs::read(&request.input)?;
+            output_bytes.resize(output_len as usize, 0);
+            apply_pmsr_records_in_memory(output_len, &patch.records, &mut output_bytes)?;
+            fs::write(&request.output, &output_bytes).io_op(IoOp::Create, &request.output)?;
+            execution.force_serial();
+            execution
+        } else {
+            let output = crate::copy_input_to_output(&request.input, &request.output)?;
+            output.set_len(output_len)?;
+            drop(output);
+
+            let (mut execution, ()) = run_with_optional_pool(
+                context,
+                thread_capability,
+                records_non_overlapping,
+                |pool| {
+                    // `pool.size()` always matches the negotiated
+                    // `effective_threads` for pools built by `build_pool`.
+                    apply_pmsr_patch_parallel_in_place(
+                        &patch,
+                        &request.output,
+                        output_len,
+                        pool.size(),
+                        pool,
+                        context,
+                    )
+                },
+                || {
+                    let mut output = OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&request.output)
+                        .io_op(IoOp::Open, &request.output)?;
+                    apply_pmsr_patch_in_place(&patch, output_len, &mut output)?;
+                    output.flush()?;
+                    Ok(())
+                },
+            )?;
+            if execution.used_parallelism && !records_non_overlapping {
+                execution.apply_pool_fallback(
+                    "MOD apply records overlap; preserving patch order with single-thread writes",
+                );
+            }
+            execution
+        };
+        Ok(crate::shared::labels::patch_apply_report(
+            self.descriptor,
+            patch.records.len(),
+            validate_source,
+            execution,
+        ))
+    }
+
+    fn validate(
+        &self,
+        request: &PatchValidateRequest,
+        context: &OperationContext,
+    ) -> Result<OperationReport> {
+        let patch_path = crate::require_single_patch_file(&request.patches, self.descriptor.name)?;
+        let patch = parse_pmsr_file(patch_path)?;
+        let validate_source = context.validate_source_checks();
+
+        if validate_source {
+            validate_paper_mario_source(&request.input)?;
+        }
+        let source_len = fs::metadata(&request.input)?.len();
+        let output_len = patch.min_target_size.max(source_len);
+        crate::ensure_plausible_output_size(
+            self.descriptor.name,
+            output_len,
+            source_len,
+            patch_path,
+        )?;
+        let _ = pmsr_records_are_non_overlapping(&patch, output_len)?;
+
+        Ok(crate::shared::labels::patch_validate_report(
+            self.descriptor,
+            patch.records.len(),
+            validate_source,
+            context.single_thread_execution(),
+        ))
+    }
+
+    fn create(
+        &self,
+        request: &PatchCreateRequest,
+        context: &OperationContext,
+    ) -> Result<OperationReport> {
+        let original_len = fs::metadata(&request.original)?.len();
+        let modified_len = fs::metadata(&request.modified)?.len();
+        debug!(
+            format = self.descriptor.name,
+            original_len, modified_len, "pmsr patch create start"
+        );
+        if modified_len < original_len {
+            return Err(RomWeaverError::Validation(format!(
+                "MOD create does not support shrinking outputs (original: {}, modified: {})",
+                original_len, modified_len,
+            )));
+        }
+
+        let thread_capability = pmsr_create_thread_capability(modified_len)?;
+        let (execution, patch) = run_with_optional_pool(
+            context,
+            thread_capability,
+            true,
+            |pool| create_pmsr_patch_parallel(&request.original, &request.modified, pool, context),
+            || create_pmsr_patch_streaming(&request.original, &request.modified),
+        )?;
+
+        if let Some(parent) = request.output.parent() {
+            fs::create_dir_all(parent).io_op(IoOp::CreateDir, parent)?;
+        }
+        fs::write(&request.output, patch.bytes).io_op(IoOp::Create, &request.output)?;
+
+        let mut report = crate::shared::labels::patch_create_report(
+            self.descriptor,
+            patch.record_count,
+            execution,
+        );
+        // MOD patches always declare the Paper Mario (USA) v1.0 source, so a
+        // patch made from any other original fails a strict apply.
+        if context.validate_source_checks()
+            && validate_paper_mario_source(&request.original).is_err()
+        {
+            debug!(
+                format = self.descriptor.name,
+                "pmsr create original is not Paper Mario (USA) v1.0"
+            );
+            report.label = crate::shared::labels::append_warning_labels(
+                report.label,
+                &["MOD patches target Paper Mario (USA) v1.0, so applying this one needs --ignore-checksum-validation".to_string()],
+            );
+        }
+        Ok(report)
+    }
+
+    fn capabilities(&self) -> PatchCapabilities {
+        crate::threaded_create_capabilities()
+    }
+}
+
+#[derive(Debug)]
+struct ParsedPmsrPatch {
+    // PMSR does not encode a target size directly. We use the largest record end as
+    // the minimum required output length and preserve at least the input length.
+    min_target_size: u64,
+    records: Vec<PmsrRecord>,
+}
+
+#[derive(Clone, Debug)]
+struct PmsrRecord {
+    offset: u64,
+    data: Vec<u8>,
+}
+
+impl PmsrRecord {
+    fn end(&self) -> Result<u64> {
+        checked_add(
+            self.offset,
+            u64::try_from(self.data.len())
+                .map_err(|_| RomWeaverError::Validation("MOD record length exceeded u64".into()))?,
+            "MOD record end",
+        )
+    }
+}
+
+impl AdjacentRun for PmsrRecord {
+    fn start(&self) -> u64 {
+        self.offset
+    }
+
+    fn end(&self) -> Result<u64> {
+        PmsrRecord::end(self)
+    }
+
+    fn append(&mut self, next: Self) {
+        self.data.extend_from_slice(&next.data);
+    }
+}
+
+#[derive(Debug)]
+struct CreatedPmsrPatch {
+    bytes: Vec<u8>,
+    record_count: usize,
+}
+
+/// Parses a `.mod` file, decoding it first when it is a Yay0 package (Star Rod Classic's default).
+fn parse_pmsr_file(path: &Path) -> Result<ParsedPmsrPatch> {
+    let file_len = fs::metadata(path)?.len();
+    let mut file = File::open(path)?;
+    // A file shorter than the magic leaves zeros in the buffer, which never match it.
+    let mut magic = [0u8; YAY0_MAGIC.len()];
+    rom_weaver_core::read_full(&mut file, &mut magic)?;
+    file.seek(SeekFrom::Start(0))?;
+    if &magic != YAY0_MAGIC {
+        return parse_pmsr_reader(BufReader::new(file), file_len);
+    }
+
+    let mut compressed = Vec::new();
+    file.read_to_end(&mut compressed)?;
+    let decoded = decode_yay0(&compressed, crate::plausible_output_limit(0, file_len))?;
+    debug!(
+        compressed_len = file_len,
+        decoded_len = decoded.len(),
+        "pmsr patch is Yay0 compressed; parsing the decoded package"
+    );
+    let decoded_len = decoded.len() as u64;
+    parse_pmsr_reader(Cursor::new(decoded), decoded_len)
+}
+
+fn parse_pmsr_reader<R: Read>(reader: R, file_len: u64) -> Result<ParsedPmsrPatch> {
+    if file_len < PMSR_HEADER_SIZE as u64 {
+        return Err(RomWeaverError::Validation(
+            "MOD patch is too small to contain a valid header".into(),
+        ));
+    }
+
+    let mut parser = LabeledFileParser::new(reader, file_len, "MOD", "u64");
+    if parser
+        .read_exact(PMSR_MAGIC.len(), "MOD header")?
+        .as_slice()
+        != PMSR_MAGIC
+    {
+        return Err(crate::coded_validation(
+            "PMSR_HEADER_INVALID",
+            "Patch header invalid",
+        ));
+    }
+
+    let record_count = parser.read_u32_be("MOD record count")?;
+    let record_capacity = usize::try_from(record_count).map_err(|_| {
+        RomWeaverError::Validation("MOD record count exceeded platform addressable range".into())
+    })?;
+    // `record_count` is an attacker-controlled u32; each record needs at least a
+    // u32 offset + u32 length on disk, so cap the up-front reservation by the bytes
+    // actually remaining to avoid an oversized speculative allocation.
+    let max_records_by_bytes =
+        usize::try_from(parser.remaining() / PMSR_MIN_RECORD_BYTES).unwrap_or(record_capacity);
+    let mut records = Vec::with_capacity(record_capacity.min(max_records_by_bytes));
+    let mut min_target_size = 0u64;
+
+    for _ in 0..record_count {
+        let offset = u64::from(parser.read_u32_be("MOD record offset")?);
+        let data_len_u32 = parser.read_u32_be("MOD record length")?;
+        let data_len = usize::try_from(data_len_u32).map_err(|_| {
+            RomWeaverError::Validation("MOD record length exceeded addressable memory".into())
+        })?;
+        let data = parser.read_exact(data_len, "MOD record data")?;
+        let end = checked_add(offset, u64::from(data_len_u32), "MOD record end")?;
+        min_target_size = min_target_size.max(end);
+        records.push(PmsrRecord { offset, data });
+    }
+
+    if parser.remaining() != 0 {
+        return Err(RomWeaverError::Validation(
+            "MOD patch contained unexpected trailing data".into(),
+        ));
+    }
+
+    Ok(ParsedPmsrPatch {
+        min_target_size,
+        records,
+    })
+}
+
+#[cfg(test)]
+fn parse_pmsr_bytes(bytes: &[u8]) -> Result<ParsedPmsrPatch> {
+    if bytes.len() < PMSR_HEADER_SIZE {
+        return Err(RomWeaverError::Validation(
+            "MOD patch is too small to contain a valid header".into(),
+        ));
+    }
+    if &bytes[..PMSR_MAGIC.len()] != PMSR_MAGIC {
+        return Err(crate::coded_validation(
+            "PMSR_HEADER_INVALID",
+            "Patch header invalid",
+        ));
+    }
+
+    let mut cursor = PMSR_MAGIC.len();
+    let record_count = read_u32_be(bytes, &mut cursor, "MOD record count")?;
+    let record_capacity = usize::try_from(record_count).map_err(|_| {
+        RomWeaverError::Validation("MOD record count exceeded platform addressable range".into())
+    })?;
+    let mut records = Vec::with_capacity(record_capacity);
+    let mut min_target_size = 0u64;
+
+    for _ in 0..record_count {
+        let offset = u64::from(read_u32_be(bytes, &mut cursor, "MOD record offset")?);
+        let data_len_u32 = read_u32_be(bytes, &mut cursor, "MOD record length")?;
+        let data_len = usize::try_from(data_len_u32).map_err(|_| {
+            RomWeaverError::Validation("MOD record length exceeded addressable memory".into())
+        })?;
+        let data = read_exact(bytes, &mut cursor, data_len, "MOD record data")?.to_vec();
+        let end = checked_add(offset, u64::from(data_len_u32), "MOD record end")?;
+        min_target_size = min_target_size.max(end);
+        records.push(PmsrRecord { offset, data });
+    }
+
+    if cursor != bytes.len() {
+        return Err(RomWeaverError::Validation(
+            "MOD patch contained unexpected trailing data".into(),
+        ));
+    }
+
+    Ok(ParsedPmsrPatch {
+        min_target_size,
+        records,
+    })
+}
+
+#[cfg(test)]
+fn create_pmsr_patch_bytes(original: &[u8], modified: &[u8]) -> Result<CreatedPmsrPatch> {
+    if modified.len() < original.len() {
+        return Err(RomWeaverError::Validation(format!(
+            "MOD create does not support shrinking outputs (original: {}, modified: {})",
+            original.len(),
+            modified.len(),
+        )));
+    }
+
+    let scan_len = modified.len();
+    let mut index = 0usize;
+    let mut records = Vec::new();
+
+    while index < scan_len {
+        let source = original.get(index).copied().unwrap_or(0);
+        let target = modified[index];
+        if source == target {
+            index += 1;
+            continue;
+        }
+
+        let start = index;
+        let mut data = Vec::new();
+        while index < scan_len {
+            let source = original.get(index).copied().unwrap_or(0);
+            let target = modified[index];
+            if source == target {
+                break;
+            }
+            data.push(target);
+            index += 1;
+        }
+
+        let offset = u64::try_from(start)
+            .map_err(|_| RomWeaverError::Validation("MOD record offset exceeded u64".into()))?;
+        records.push(PmsrRecord { offset, data });
+    }
+
+    let modified_len_u64 = u64::try_from(modified.len())
+        .map_err(|_| RomWeaverError::Validation("MOD target length exceeded u64".into()))?;
+    finalize_created_pmsr_patch(records, modified_len_u64)
+}
+
+fn apply_pmsr_records_in_memory(
+    output_len: u64,
+    records: &[PmsrRecord],
+    output: &mut [u8],
+) -> Result<()> {
+    for record in records {
+        let end = checked_add(
+            record.offset,
+            u64::try_from(record.data.len())
+                .map_err(|_| RomWeaverError::Validation("MOD record length exceeded u64".into()))?,
+            "MOD record end",
+        )?;
+        if end > output_len {
+            return Err(RomWeaverError::Validation(
+                "MOD record exceeded declared output size".into(),
+            ));
+        }
+        if !record.data.is_empty() {
+            let start = record.offset as usize;
+            output[start..end as usize].copy_from_slice(&record.data);
+        }
+    }
+    Ok(())
+}
+
+fn apply_pmsr_patch_in_place(
+    patch: &ParsedPmsrPatch,
+    output_len: u64,
+    output: &mut File,
+) -> Result<()> {
+    for record in &patch.records {
+        let end = checked_add(
+            record.offset,
+            u64::try_from(record.data.len())
+                .map_err(|_| RomWeaverError::Validation("MOD record length exceeded u64".into()))?,
+            "MOD record end",
+        )?;
+        if end > output_len {
+            return Err(RomWeaverError::Validation(
+                "MOD record exceeded declared output size".into(),
+            ));
+        }
+        if record.data.is_empty() {
+            continue;
+        }
+        output.seek(SeekFrom::Start(record.offset))?;
+        output.write_all(&record.data)?;
+    }
+    Ok(())
+}
+
+fn pmsr_records_are_non_overlapping(patch: &ParsedPmsrPatch, output_len: u64) -> Result<bool> {
+    let mut ranges = Vec::with_capacity(patch.records.len());
+    for record in &patch.records {
+        let end = record.end()?;
+        if end > output_len {
+            return Err(RomWeaverError::Validation(
+                "MOD record exceeded declared output size".into(),
+            ));
+        }
+        if !record.data.is_empty() {
+            ranges.push((record.offset, end));
+        }
+    }
+    ranges.sort_unstable_by_key(|(start, _)| *start);
+    let mut previous_end = 0u64;
+    let mut seen_any = false;
+    for (start, end) in ranges {
+        if seen_any && start < previous_end {
+            return Ok(false);
+        }
+        previous_end = end;
+        seen_any = true;
+    }
+    Ok(true)
+}
+
+fn apply_pmsr_patch_parallel_in_place(
+    patch: &ParsedPmsrPatch,
+    output_path: &Path,
+    output_len: u64,
+    effective_threads: usize,
+    pool: &SharedThreadPool,
+    context: &OperationContext,
+) -> Result<()> {
+    if patch.records.is_empty() {
+        return Ok(());
+    }
+    let chunk_size = patch
+        .records
+        .len()
+        .div_ceil(effective_threads.max(1))
+        .max(1);
+    pool.install(|| {
+        patch
+            .records
+            .par_chunks(chunk_size)
+            .map(|records| apply_pmsr_record_chunk(records, output_path, output_len, context))
+            .collect::<Result<Vec<_>>>()
+    })?;
+    Ok(())
+}
+
+fn apply_pmsr_record_chunk(
+    records: &[PmsrRecord],
+    output_path: &Path,
+    output_len: u64,
+    context: &OperationContext,
+) -> Result<()> {
+    let mut output = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(output_path)
+        .io_op(IoOp::Open, output_path)?;
+    for record in records {
+        context.cancel().check()?;
+        let end = record.end()?;
+        if end > output_len {
+            return Err(RomWeaverError::Validation(
+                "MOD record exceeded declared output size".into(),
+            ));
+        }
+        if record.data.is_empty() {
+            continue;
+        }
+        output.seek(SeekFrom::Start(record.offset))?;
+        output.write_all(&record.data)?;
+    }
+    output.flush()?;
+    Ok(())
+}
+
+fn validate_paper_mario_source(input_path: &Path) -> Result<()> {
+    let source_len = fs::metadata(input_path)?.len();
+    if source_len != PAPER_MARIO_USA10_FILE_SIZE {
+        return Err(RomWeaverError::coded(
+            rom_weaver_core::ERROR_CODE_PATCH_CHECKSUM_MISMATCH,
+            "Source ROM checksum mismatch",
+        ));
+    }
+
+    let mut source = File::open(input_path)?;
+    let mut hasher = Hasher::new();
+    let mut buffer = vec![0u8; PMSR_IO_BUFFER_SIZE];
+    loop {
+        let read = rom_weaver_core::read_full(&mut source, &mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    if hasher.finalize() != PAPER_MARIO_USA10_CRC32 {
+        return Err(RomWeaverError::coded(
+            rom_weaver_core::ERROR_CODE_PATCH_CHECKSUM_MISMATCH,
+            "Source ROM checksum mismatch",
+        ));
+    }
+    Ok(())
+}
+
+fn pmsr_create_chunk_count(modified_len: u64) -> Result<usize> {
+    chunk_count_for_len_checked(
+        modified_len,
+        CREATE_SCAN_CHUNK_BYTES as u64,
+        "MOD create required too many chunks to index",
+    )
+}
+
+fn pmsr_create_thread_capability(modified_len: u64) -> Result<ThreadCapability> {
+    let chunk_count = pmsr_create_chunk_count(modified_len)?;
+    Ok(ThreadCapability::parallel(Some(chunk_count.max(1))))
+}
+
+fn create_pmsr_patch_streaming(
+    original_path: &Path,
+    modified_path: &Path,
+) -> Result<CreatedPmsrPatch> {
+    let original_len = fs::metadata(original_path)?.len();
+    let modified_len = fs::metadata(modified_path)?.len();
+    if modified_len < original_len {
+        return Err(RomWeaverError::Validation(format!(
+            "MOD create does not support shrinking outputs (original: {}, modified: {})",
+            original_len, modified_len,
+        )));
+    }
+
+    let mut original = BufReader::new(File::open(original_path)?);
+    let mut modified = BufReader::new(File::open(modified_path)?);
+    let mut original_remaining = original_len;
+    let mut modified_remaining = modified_len;
+    let mut source_buffer = vec![0u8; PMSR_IO_BUFFER_SIZE];
+    let mut target_buffer = vec![0u8; PMSR_IO_BUFFER_SIZE];
+    let mut records = Vec::<PmsrRecord>::new();
+    let mut offset = 0u64;
+
+    let mut pending_start: Option<u64> = None;
+    let mut pending_data = Vec::<u8>::new();
+
+    while modified_remaining > 0 {
+        let chunk_len = usize::try_from(modified_remaining.min(PMSR_IO_BUFFER_SIZE as u64))
+            .map_err(|_| RomWeaverError::Validation("MOD chunk length exceeded usize".into()))?;
+        let source_chunk_len =
+            usize::try_from(original_remaining.min(chunk_len as u64)).map_err(|_| {
+                RomWeaverError::Validation("MOD source chunk length exceeded usize".into())
+            })?;
+
+        if source_chunk_len > 0 {
+            original.read_exact(&mut source_buffer[..source_chunk_len])?;
+        }
+        modified.read_exact(&mut target_buffer[..chunk_len])?;
+
+        for index in 0..chunk_len {
+            let source_byte = if index < source_chunk_len {
+                source_buffer[index]
+            } else {
+                0
+            };
+            let target_byte = target_buffer[index];
+            if source_byte == target_byte {
+                if !pending_data.is_empty() {
+                    let start = pending_start.expect("pending start exists");
+                    records.push(PmsrRecord {
+                        offset: start,
+                        data: std::mem::take(&mut pending_data),
+                    });
+                    pending_start = None;
+                }
+            } else {
+                if pending_start.is_none() {
+                    pending_start = Some(offset);
+                }
+                pending_data.push(target_byte);
+            }
+            offset = checked_add(offset, 1, "MOD scan offset")?;
+        }
+
+        original_remaining = original_remaining.saturating_sub(source_chunk_len as u64);
+        modified_remaining = modified_remaining
+            .checked_sub(chunk_len as u64)
+            .ok_or_else(|| RomWeaverError::Validation("MOD remaining underflowed".into()))?;
+    }
+
+    if !pending_data.is_empty() {
+        let start = pending_start.expect("pending start exists");
+        records.push(PmsrRecord {
+            offset: start,
+            data: pending_data,
+        });
+    }
+
+    finalize_created_pmsr_patch(records, modified_len)
+}
+
+fn create_pmsr_patch_parallel(
+    original_path: &Path,
+    modified_path: &Path,
+    pool: &SharedThreadPool,
+    context: &OperationContext,
+) -> Result<CreatedPmsrPatch> {
+    let original_len = fs::metadata(original_path)?.len();
+    let modified_len = fs::metadata(modified_path)?.len();
+    if modified_len < original_len {
+        return Err(RomWeaverError::Validation(format!(
+            "MOD create does not support shrinking outputs (original: {}, modified: {})",
+            original_len, modified_len,
+        )));
+    }
+
+    let chunk_count = pmsr_create_chunk_count(modified_len)?;
+    trace!(
+        chunk_count,
+        modified_len,
+        pool_threads = pool.size(),
+        "pmsr create parallel scan"
+    );
+    let chunk_records = scan_create_chunks(chunk_count, pool, |chunk_index| {
+        context.cancel().check()?;
+        collect_pmsr_records_for_chunk(
+            chunk_index,
+            original_path,
+            original_len,
+            modified_path,
+            modified_len,
+        )
+    })?;
+    let records = merge_adjacent_runs(chunk_records)?;
+    finalize_created_pmsr_patch(records, modified_len)
+}
+
+fn collect_pmsr_records_for_chunk(
+    chunk_index: usize,
+    original_path: &Path,
+    original_len: u64,
+    modified_path: &Path,
+    modified_len: u64,
+) -> Result<Vec<PmsrRecord>> {
+    let start = u64::try_from(chunk_index)
+        .ok()
+        .and_then(|index| index.checked_mul(CREATE_SCAN_CHUNK_BYTES as u64))
+        .ok_or_else(|| RomWeaverError::Validation("MOD create chunk offset overflowed".into()))?;
+    if start >= modified_len {
+        return Ok(Vec::new());
+    }
+    let end = start
+        .saturating_add(CREATE_SCAN_CHUNK_BYTES as u64)
+        .min(modified_len);
+    let (original_bytes, modified_bytes) = crate::read_original_modified_chunk(
+        original_path,
+        original_len,
+        modified_path,
+        start,
+        end,
+    )?;
+    collect_pmsr_records_from_bytes(start, &original_bytes, &modified_bytes)
+}
+
+fn collect_pmsr_records_from_bytes(
+    start: u64,
+    original_bytes: &[u8],
+    modified_bytes: &[u8],
+) -> Result<Vec<PmsrRecord>> {
+    let mut records = Vec::new();
+    let mut pending_start: Option<u64> = None;
+    let mut pending_data = Vec::new();
+    let mut cursor = start;
+
+    for (index, &target) in modified_bytes.iter().enumerate() {
+        let source = original_bytes.get(index).copied().unwrap_or(0);
+        if source == target {
+            if !pending_data.is_empty() {
+                records.push(PmsrRecord {
+                    offset: pending_start.expect("pending start exists"),
+                    data: std::mem::take(&mut pending_data),
+                });
+                pending_start = None;
+            }
+        } else {
+            if pending_start.is_none() {
+                pending_start = Some(cursor);
+            }
+            pending_data.push(target);
+        }
+        cursor = checked_add(cursor, 1, "MOD scan offset")?;
+    }
+
+    if !pending_data.is_empty() {
+        records.push(PmsrRecord {
+            offset: pending_start.expect("pending start exists"),
+            data: pending_data,
+        });
+    }
+
+    Ok(records)
+}
+
+fn finalize_created_pmsr_patch(
+    mut records: Vec<PmsrRecord>,
+    target_len: u64,
+) -> Result<CreatedPmsrPatch> {
+    let max_record_end = records.iter().try_fold(0u64, |current_max, record| {
+        let data_len = u64::try_from(record.data.len())
+            .map_err(|_| RomWeaverError::Validation("MOD record length exceeded u64".into()))?;
+        let end = checked_add(record.offset, data_len, "MOD record end")?;
+        Ok::<u64, RomWeaverError>(current_max.max(end))
+    })?;
+
+    // PMSR does not encode target length directly. A zero-length trailing record
+    // preserves growth when the tail bytes are all zero.
+    if target_len > max_record_end {
+        records.push(PmsrRecord {
+            offset: target_len,
+            data: Vec::new(),
+        });
+    }
+
+    let bytes = encode_pmsr_records(&records)?;
+    Ok(CreatedPmsrPatch {
+        bytes,
+        record_count: records.len(),
+    })
+}
+
+fn encode_pmsr_records(records: &[PmsrRecord]) -> Result<Vec<u8>> {
+    let record_count_u32 = u32::try_from(records.len()).map_err(|_| {
+        RomWeaverError::Validation("MOD record count exceeded encodable range".into())
+    })?;
+    let payload_capacity = records.iter().try_fold(0usize, |accumulator, record| {
+        let next = accumulator
+            .checked_add(8)
+            .and_then(|value| value.checked_add(record.data.len()))
+            .ok_or_else(|| {
+                RomWeaverError::Validation("MOD patch size exceeded addressable memory".into())
+            })?;
+        Ok::<usize, RomWeaverError>(next)
+    })?;
+    let mut bytes = Vec::with_capacity(PMSR_HEADER_SIZE.checked_add(payload_capacity).ok_or_else(
+        || RomWeaverError::Validation("MOD patch size exceeded addressable memory".into()),
+    )?);
+    bytes.extend_from_slice(PMSR_MAGIC);
+    bytes.extend_from_slice(&record_count_u32.to_be_bytes());
+    for record in records {
+        let offset_u32 = u32::try_from(record.offset).map_err(|_| {
+            RomWeaverError::Validation("MOD record offset exceeded 32-bit range".into())
+        })?;
+        let length_u32 = u32::try_from(record.data.len()).map_err(|_| {
+            RomWeaverError::Validation("MOD record length exceeded 32-bit range".into())
+        })?;
+        bytes.extend_from_slice(&offset_u32.to_be_bytes());
+        bytes.extend_from_slice(&length_u32.to_be_bytes());
+        bytes.extend_from_slice(&record.data);
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+fn read_u32_be(bytes: &[u8], cursor: &mut usize, label: &str) -> Result<u32> {
+    let slice = read_exact(bytes, cursor, 4, label)?;
+    Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+#[cfg(test)]
+fn read_exact<'a>(
+    bytes: &'a [u8],
+    cursor: &mut usize,
+    len: usize,
+    label: &str,
+) -> Result<&'a [u8]> {
+    let end = cursor
+        .checked_add(len)
+        .ok_or_else(|| RomWeaverError::Validation(format!("{label} offset overflowed")))?;
+    let slice = bytes.get(*cursor..end).ok_or_else(|| {
+        RomWeaverError::Validation(format!(
+            "MOD patch ended unexpectedly while reading {label}"
+        ))
+    })?;
+    *cursor = end;
+    Ok(slice)
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/pmsr.rs"]
+mod tests;

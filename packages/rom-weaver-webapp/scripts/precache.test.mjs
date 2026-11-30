@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { makeTempDir } from "../../../scripts/test-temp-dirs.mjs";
+import { injectPrecacheManifest } from "./vite-config/precache.mjs";
+
+test("injectPrecacheManifest: an asset over the size limit fails instead of dropping out of the precache", async () => {
+  const distDir = makeTempDir("precache-oversize-");
+  mkdirSync(path.join(distDir, ".vite"), { recursive: true });
+  mkdirSync(path.join(distDir, "assets"), { recursive: true });
+  writeFileSync(
+    path.join(distDir, ".vite", "manifest.json"),
+    JSON.stringify({ "index.html": { file: "assets/index.js" } }),
+  );
+  writeFileSync(path.join(distDir, "index.html"), "<!doctype html>");
+  writeFileSync(path.join(distDir, "assets", "index.js"), "");
+  writeFileSync(path.join(distDir, "assets", "module.wasm"), Buffer.alloc(17 * 1024 * 1024));
+  const swSrc = path.join(distDir, "sw-template.js");
+  writeFileSync(swSrc, "self.__WB_MANIFEST;\n");
+
+  await assert.rejects(injectPrecacheManifest({ distDir, swDest: path.join(distDir, "sw.js"), swSrc }), (error) => {
+    assert.match(error.message, /maximumFileSizeToCacheInBytes/u);
+    assert.match(error.message, /assets\/module\.wasm/u);
+    return true;
+  });
+});
+
+test("injectPrecacheManifest: entries and the size file carry the transfer size beside the stored size", async () => {
+  const distDir = makeTempDir("precache-transfer-");
+  mkdirSync(path.join(distDir, ".vite"), { recursive: true });
+  mkdirSync(path.join(distDir, "assets"), { recursive: true });
+  writeFileSync(
+    path.join(distDir, ".vite", "manifest.json"),
+    JSON.stringify({ "index.html": { file: "assets/index.js" } }),
+  );
+  const text = Buffer.from("rom-weaver ".repeat(2000));
+  writeFileSync(path.join(distDir, "index.html"), text);
+  writeFileSync(path.join(distDir, "assets", "index.js"), text);
+  // A Docker-only sidecar MUST NOT stand in for the size Cloudflare sends.
+  writeFileSync(path.join(distDir, "assets", "index.js.br"), Buffer.alloc(1));
+  writeFileSync(path.join(distDir, "assets", "module.wasm"), Buffer.alloc(300));
+  const swSrc = path.join(distDir, "sw-template.js");
+  writeFileSync(swSrc, "self.__WB_MANIFEST;\n");
+  const swDest = path.join(distDir, "sw.js");
+
+  await injectPrecacheManifest({ distDir, swDest, swSrc });
+
+  const sizes = JSON.parse(readFileSync(path.join(distDir, "precache-sizes.json"), "utf8"));
+  assert.equal(sizes["index.html"].sizeBytes, text.length);
+  const compressedTextBytes = sizes["index.html"].transferSizeBytes;
+  assert.ok(compressedTextBytes > 1 && compressedTextBytes < text.length / 10);
+  assert.deepEqual(sizes["assets/index.js"], { sizeBytes: text.length, transferSizeBytes: compressedTextBytes });
+  assert.deepEqual(sizes["assets/module.wasm"].sizeBytes, 300);
+  assert.ok(sizes["assets/module.wasm"].transferSizeBytes < 300);
+  const injected = readFileSync(swDest, "utf8");
+  assert.match(injected, new RegExp(`"?transferSizeBytes"?:\\s*${compressedTextBytes}\\b`, "u"));
+});

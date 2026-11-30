@@ -1,0 +1,843 @@
+/* 📡 Signals → https://194-242-56-10.sslip.io/m/gh */
+/* React modal framework */
+/* Above the guided-sample layer (1000-1003): a real modal must never end up
+   dimmed underneath the non-modal coach mark. */
+.rw-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-l);
+}
+/**
+ * Lock document scrolling while any custom modal is present, and release it after the last modal closes.
+ */
+html:has(.rw-modal) {
+  overflow: hidden;
+}
+.rw-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  border: 0;
+  backdrop-filter: blur(3px);
+}
+.rw-modal-card {
+  /* Viewport cap contains long unbroken filenames. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  max-width: calc(100vw - 32px);
+  max-height: min(82dvh, 760px);
+  overflow: clip;
+  background: var(--plate);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-l);
+  box-shadow: var(--overlay-shadow);
+  transition:
+    transform 0.26s var(--ease),
+    opacity 0.22s ease;
+}
+@starting-style {
+  .rw-modal-card {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+.rw-modal .modal-head {
+  display: flex;
+  flex: none;
+  gap: var(--sp-m);
+  align-items: flex-start;
+  padding: var(--sp-l);
+  border-block-end: 1px solid var(--seam-soft);
+}
+.rw-modal .modal-head > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rw-modal .modal-title {
+  min-width: 0;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+.rw-modal .modal-sub {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+.rw-app .mh-sp {
+  flex: 1 1 auto;
+}
+.rw-modal .modal-head .dlg-x {
+  align-self: flex-start;
+  margin-inline-end: calc(-1 * var(--sp-2xs));
+}
+.rw-modal .modal-head .btn {
+  height: 30px;
+  padding-inline: 12px;
+  font-size: 0.76rem;
+}
+.rw-modal .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--sp-l);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rw-modal.select-modal .rw-modal-card {
+  width: 100%;
+}
+.rw-modal.select-modal .modal-body {
+  padding-block-start: var(--sp-s);
+}
+/* Drop route dialog: roomy choice cards with a sans label and a chevron. */
+.rw-modal.route-modal .rw-modal-card {
+  width: min(480px, 100%);
+}
+.rw-modal.route-modal .modal-body {
+  padding-block-end: var(--sp-xl);
+}
+.rw-modal.route-modal .picklist {
+  gap: var(--sp-m);
+  margin-block-start: var(--sp-xs);
+}
+.rw-modal.route-modal .pick-row {
+  align-items: center;
+  min-block-size: 64px;
+  padding: var(--sp-m) var(--sp-l);
+  padding-inline-end: calc(var(--sp-l) + 24px);
+  border-radius: var(--r-l);
+}
+.rw-modal.route-modal .pick-row::after {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: var(--sp-l);
+  width: 8px;
+  height: 8px;
+  content: "";
+  border: solid var(--ink-3);
+  border-width: 2px 2px 0 0;
+  transform: translateY(-50%) rotate(45deg);
+  transition:
+    border-color 0.15s,
+    translate 0.15s var(--ease);
+}
+.rw-modal.route-modal .pick-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--thread-text);
+  background: color-mix(in oklab, var(--thread) 16%, var(--plate));
+  border-radius: var(--r-m);
+}
+.rw-modal.route-modal .pick-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.rw-modal.route-modal .pick-row .pick-name {
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.rw-modal.route-modal .pick-row .pick-note {
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+@media (hover: hover) {
+  .rw-modal.route-modal .pick-row:hover {
+    background: color-mix(in oklab, var(--thread) 8%, var(--plate-2));
+    border-color: var(--thread);
+  }
+  .rw-modal.route-modal .pick-row:hover::after {
+    border-color: var(--thread-text);
+    translate: 3px 0;
+  }
+}
+.rw-modal.route-modal .pick-row:active {
+  background: color-mix(in oklab, var(--thread) 8%, var(--plate-2));
+  border-color: var(--thread);
+}
+.rw-modal.route-modal .pick-row:active::after {
+  border-color: var(--thread-text);
+}
+.rw-modal.route-modal .pick-row:focus-visible {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-modal.route-modal .pick-row::after {
+    transition: none;
+  }
+}
+/* Phones: the dialog title and each row's name stay on one line, so the type, icon, and padding
+   shrink to fit instead of truncating. A subtitle or note too long for the row wraps, so no text
+   is lost. */
+@media (max-width: 599px) {
+  .rw-modal.route-modal .modal-title,
+  .rw-modal.route-modal .pick-name {
+    white-space: nowrap;
+  }
+  .rw-modal.route-modal .modal-title {
+    font-size: 0.8rem;
+  }
+  .rw-modal.route-modal .modal-sub,
+  .rw-modal.route-modal .pick-note {
+    font-size: 0.74rem;
+  }
+  .rw-modal.route-modal .pick-row {
+    gap: var(--sp-s);
+    padding: var(--sp-s) var(--sp-m);
+    padding-inline-end: calc(var(--sp-m) + 16px);
+  }
+  .rw-modal.route-modal .pick-row::after {
+    inset-inline-end: var(--sp-m);
+    width: 6px;
+    height: 6px;
+  }
+  .rw-modal.route-modal .pick-row .pick-name {
+    font-size: 0.92rem;
+  }
+  .rw-modal.route-modal .pick-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .rw-modal.route-modal .pick-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+  .rw-modal.route-modal .pick-meta {
+    flex-wrap: nowrap;
+  }
+}
+/* Below about 375px the title no longer fits beside the close button, so it wraps. */
+@media (max-width: 374px) {
+  .rw-modal.route-modal .modal-title {
+    white-space: normal;
+  }
+}
+/* Support: large link rows, the first in the thread colour. */
+.rw-modal.support-modal .rw-modal-card {
+  width: min(460px, 100%);
+}
+.rw-modal .support-options {
+  display: grid;
+  gap: var(--sp-s);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.rw-modal .support-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--sp-m);
+  align-items: center;
+  min-block-size: 64px;
+  padding: var(--sp-m);
+  color: var(--ink);
+  text-decoration: none;
+  border: 1px solid var(--seam);
+  border-radius: var(--r-m);
+  transition:
+    background 0.18s,
+    border-color 0.18s,
+    transform 0.15s var(--ease);
+}
+@media (hover: hover) {
+  .rw-modal .support-option:hover {
+    background: color-mix(in oklab, var(--thread) 8%, var(--plate));
+    border-color: color-mix(in oklab, var(--thread) 50%, var(--seam));
+    transform: translateY(-1px);
+  }
+}
+.rw-modal .support-option:active {
+  background: color-mix(in oklab, var(--thread) 8%, var(--plate));
+  border-color: color-mix(in oklab, var(--thread) 50%, var(--seam));
+  transform: scale(0.99);
+}
+.rw-modal .support-option:focus-visible {
+  outline: 2px solid var(--thread);
+  outline-offset: 2px;
+}
+.rw-modal .support-option.is-featured {
+  background: color-mix(in oklab, var(--thread) 10%, var(--plate));
+  border-color: color-mix(in oklab, var(--thread) 55%, var(--seam));
+}
+.rw-modal .support-option-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  color: var(--thread-text);
+  background: color-mix(in oklab, var(--thread) 14%, transparent);
+  border-radius: 50%;
+}
+.rw-modal .support-option-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.rw-modal .support-option-text {
+  display: grid;
+  gap: 2px;
+}
+.rw-modal .support-option-label {
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+.rw-modal .support-option-note {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.rw-modal .support-option-out {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+/* Phones: denser rows so the dialog stays a compact card. */
+@media (max-width: 999px) {
+  .rw-modal.support-modal .modal-head {
+    padding: var(--sp-m) var(--sp-l);
+  }
+  .rw-modal.support-modal .modal-sub {
+    font-size: 0.74rem;
+  }
+  .rw-modal.support-modal .modal-body {
+    padding: var(--sp-m);
+  }
+  .rw-modal .support-options {
+    gap: var(--sp-xs);
+  }
+  .rw-modal .support-option {
+    gap: var(--sp-s);
+    min-block-size: 48px;
+    padding: var(--sp-s) var(--sp-m);
+  }
+  .rw-modal .support-option-icon {
+    inline-size: 30px;
+    block-size: 30px;
+  }
+  .rw-modal .support-option-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+  .rw-modal .support-option-label {
+    font-size: 0.86rem;
+  }
+  .rw-modal .support-option-note {
+    font-size: 0.72rem;
+    line-height: 1.3;
+  }
+  .rw-modal .support-option-out {
+    width: 14px;
+    height: 14px;
+  }
+}
+/* Stack the label over its control when the group, not the viewport, runs
+   narrow: the control then takes the group's full width. */
+@container setgroup (max-width: 27rem) {
+  .rw-app .setgroup .setrow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-2xs);
+  }
+}
+.rw-app .setrow .sctl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-xs);
+  width: 100%;
+  min-width: 0;
+}
+.rw-app .setrow .sctl .select {
+  height: 38px;
+  padding-inline: 8px 24px;
+  font-size: 0.8rem;
+}
+.rw-app .setrow .sctl .input {
+  height: 38px;
+  font-size: 0.85rem;
+}
+/* A label wraps rather than truncating: it is the only name the control has. */
+.rw-app .setrow .slabel label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rw-app .setrow .slabel small {
+  flex-basis: 100%;
+  margin-top: 1px;
+  font-size: 0.72rem;
+  color: var(--ink-4);
+}
+.rw-app .settings-placeholder-value {
+  font-style: italic;
+  font-weight: 450;
+  color: var(--ink-3);
+}
+.rw-app .setrow .sctl .input::placeholder {
+  font-style: italic;
+  color: var(--ink-3);
+  opacity: 0.78;
+}
+.rw-app .setrow .sctl .select option[value=""] {
+  font-style: italic;
+  color: var(--ink-3);
+}
+
+/* Archive and disc selection tree */
+.rw-app .seltree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-s);
+}
+.rw-app .selnode {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  appearance: none;
+}
+@media (hover: hover) {
+  .rw-app .pick-row.off:hover {
+    border-color: var(--seam);
+  }
+}
+.rw-app .pick-row .pick-note {
+  min-width: 0;
+  font-size: 0.74rem;
+  color: var(--ink-4);
+  overflow-wrap: anywhere;
+}
+.rw-app .selcount {
+  font-size: 0.76rem;
+  color: var(--ink-3);
+}
+.rw-app .selfoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-m);
+  align-items: center;
+  margin-top: var(--sp-s);
+}
+.rw-app .selkeep {
+  display: inline-flex;
+  gap: var(--sp-s);
+  align-items: center;
+  min-block-size: 24px;
+  margin-top: var(--sp-s);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.rw-app .selfoot .selcount {
+  margin-inline-end: auto;
+}
+.rw-app .selfoot .btn {
+  height: 34px;
+  padding-inline: 14px;
+  font-size: 0.8rem;
+}
+/* Match .tag.fmt specificity so verified color wins. */
+.rw-app .tag.matches {
+  color: var(--verified);
+}
+@media (forced-colors: active) {
+  .rw-app .selcheck:has(input:checked) {
+    outline: 3px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+/* Codec combobox */
+.rw-app .codec-combobox {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+}
+.rw-app .ofld:focus-within,
+.rw-app .setrow:focus-within {
+  position: relative;
+  z-index: 90;
+}
+.rw-app .codec-combobox > .dropdown-arrow {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  color: var(--ink-4);
+  pointer-events: none;
+  translate: 0 -50%;
+}
+.rw-app .codec-combobox .input {
+  padding-inline-end: 30px;
+  font-size: var(--dropdown-fs, 0.82rem);
+}
+.rw-app .setrow .sctl .codec-combobox .input {
+  font-size: var(--dropdown-fs, 0.85rem);
+}
+.codec-combobox-list {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10000;
+  box-sizing: border-box;
+  padding: 4px;
+  overflow: auto;
+  background: var(--plate);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-s);
+  box-shadow: var(--overlay-shadow);
+}
+.codec-combobox-option {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font);
+  font-size: var(--dropdown-fs, 0.8rem);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.codec-combobox-option.active {
+  color: var(--thread-text);
+  background: var(--plate-2);
+}
+
+/* Prevent iOS focus zoom without disabling pinch zoom.
+   Two dropdown families opt out, and both are defined by sizing themselves to the
+   line that holds them rather than to a field: `.meta-target-select` (the header,
+   N64 byte order, patch target and check-basis pickers - small text over a 24px tap
+   floor) and `.ck-add-select`. The floor blew each of them past the line it rides in,
+   and a <select> opens a native picker rather than a keyboard, so it never triggers
+   the zoom this floor exists to prevent.
+   The check *values* need the floor and get it - they are read-only text until
+   tapped, and the field that replaces them is mounted at 16px before focus lands
+   (see EditableCheckRow). A 40-character SHA-1 does not fit at 16px on any phone,
+   which is exactly why it is not a field at rest. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    .rw-app .input,
+    .rw-app .select,
+    .rw-app input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    .rw-app textarea,
+    .rw-app select:not(.meta-target-select):not(.ck-add-select) {
+      font-size: max(16px, 1em);
+    }
+    /* The save number box is already larger than the floor; keep its own size. */
+    .rw-app input.save-number-value:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+      font-size: max(16px, 1.35rem);
+    }
+    /* Reassert the 16px floor against more specific field rules. */
+    .rw-app .ofld .select,
+    .rw-app .fname .select,
+    .rw-app .fname .outname {
+      font-size: max(16px, 1em);
+    }
+  }
+}
+/* Enlarge touch targets without changing visual layout.
+   The drawer copy buttons get the same treatment in drawers.css - it owns them, and
+   from here this layer would outrank the placement rules that live with them. */
+@media (pointer: coarse) {
+  .rw-app .info-btn {
+    position: relative;
+  }
+  /* Expand the chrome's glyph targets vertically to avoid overlapping neighbors. */
+  .rw-app .topbar-tools .tool,
+  .rw-app .shell-head-tools .tool {
+    position: relative;
+  }
+  .rw-app .topbar-tools .tool::after,
+  .rw-app .shell-head-tools .tool::after {
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 44px;
+    content: "";
+    transform: translateY(-50%);
+  }
+}
+
+.rw-app .notice.error {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--fault) 9%, var(--plate-2));
+  border: 1px solid color-mix(in oklab, var(--fault) 40%, var(--seam));
+}
+.rw-app .notice.error svg,
+.rw-app .notice.error b {
+  color: var(--fault);
+}
+
+.rw-modal .confirm-card {
+  width: min(440px, 100%);
+  padding: var(--sp-l);
+}
+.rw-modal .confirm-card .c-title {
+  display: flex;
+  gap: var(--sp-m);
+  align-items: center;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.rw-modal .confirm-card .c-title svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  color: var(--care);
+}
+.rw-modal .confirm-card .c-body {
+  margin: 10px 0 16px;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.rw-modal .confirm-card .c-actions {
+  display: flex;
+  gap: var(--sp-m);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.rw-app .pdesc {
+  margin: 0 0 4px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.rw-app .workflow-step-after-items:not(:empty) {
+  margin-top: 13px;
+}
+.rw-app .cards:not(:empty) + .drop,
+.rw-app .workflow-file-list:not(:empty) + .drop {
+  margin-top: 13px;
+}
+.rw-app .iprog-wrap {
+  min-width: 0;
+}
+
+/* Scale progress on the compositor; counter-scale its texture and shuttle. */
+.rw-app .meter:not(.indet) .fill {
+  width: 100%;
+  transform: scaleX(var(--scale, 0));
+  transform-origin: 0 50%;
+  transition: transform 0.4s var(--ease);
+}
+/* Live ticks arrive per frame, so the settle tween becomes pure lag - swap it
+   for the short linear one that smooths the steps and still lands on time. */
+.rw-app .meter.live:not(.indet) .fill {
+  transition: transform var(--prog-tween);
+}
+.rw-app .meter:not(.indet) .fill::before {
+  transform: scaleX(calc(1 / max(var(--scale, 1), 0.001)));
+  transform-origin: 100% 50%;
+  /* Tween alongside the fill; snapping the counter-scale would fatten the
+     shuttle for the length of the fill's transition. */
+  transition: transform var(--prog-tween);
+}
+/* Isolate per-tick layout and paint invalidation. */
+.rw-app .card,
+.rw-app .prog-panel {
+  contain: layout paint style;
+}
+/* Patch menus extend below compact cards. Paint containment would clip their
+   lower actions before they can be reached. */
+.rw-app .card.patch {
+  contain: layout style;
+}
+/* Layout containment creates a stacking context, so an open menu MUST raise
+   its card above the following cards. */
+.rw-app .card.patch:has(.patch-menu-btn.is-open) {
+  z-index: 1;
+}
+
+/* Keep meter animation on the compositor during main-thread stalls. */
+.rw-app .meter.indet .fill {
+  width: 32%;
+  margin-inline-start: 0;
+  animation: indet-slide 1.8s ease-in-out infinite;
+}
+@keyframes indet-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(412%);
+  }
+}
+.rw-app .meter .fill {
+  overflow: clip;
+}
+/* Counter-scale the texture and oversize it to cover its 6px drift. */
+.rw-app .meter:not(.indet) .fill::after {
+  inset: 0 auto 0 -12px;
+  width: calc(100% + 12px);
+  transform: translateX(0) scaleX(calc(1 / max(var(--scale, 1), 0.001)));
+  transform-origin: 0 50%;
+  animation: none;
+}
+.rw-app .running .meter:not(.indet) .fill::after,
+.rw-app .meter.live:not(.indet) .fill::after {
+  animation: weft-slide 0.5s linear infinite;
+}
+@keyframes weft-slide {
+  from {
+    transform: translateX(-6px) scaleX(calc(1 / max(var(--scale, 1), 0.001)));
+  }
+  to {
+    transform: translateX(0) scaleX(calc(1 / max(var(--scale, 1), 0.001)));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .meter.indet .fill {
+    width: 100%;
+    opacity: 0.55;
+    transform: none;
+    animation: none;
+  }
+  .rw-app .meter:not(.indet) .fill::after {
+    animation: none;
+  }
+}
+
+/* Float patch actions so full names can wrap beneath them. */
+.rw-app #rom-weaver-list-patch-stack > .card.patch .card-top {
+  display: flow-root;
+}
+.rw-app #rom-weaver-list-patch-stack > .card.patch .card-actions {
+  float: right;
+  display: flex;
+  margin: 0 0 var(--sp-xs) var(--sp-m);
+}
+.rw-app #rom-weaver-list-patch-stack > .card.patch .card-btns {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+}
+.rw-app #rom-weaver-list-patch-stack > .card.patch .card-name {
+  display: block;
+}
+.rw-app #rom-weaver-list-patch-stack > .card.patch .card-name > .nmline {
+  display: block;
+}
+.rw-app #rom-weaver-list-patch-stack > .card.patch .card-name > :is(.patch-desc, .patch-desc-line, .card-meta) {
+  margin-block-start: var(--sp-xs);
+}
+.rw-app #rom-weaver-list-patch-stack > .card.patch .phandle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctrl-h);
+  height: var(--ctrl-h);
+  min-height: 0;
+  padding: 2px;
+}
+/* A finger gets a 44px square on each patch card's position and menu buttons
+   without growing the 24px chrome. Each halo is centred on its button, and the gap
+   between the two buttons widens until the halos meet, so a tap near the middle
+   lands on exactly one of them and dragging the position button never opens the
+   menu. The halo belongs to the button, so it carries the drag as well. */
+@media (pointer: coarse) {
+  .rw-app #rom-weaver-list-patch-stack > .card.patch .card-btns {
+    --patch-btn-gap: max(var(--sp-s), calc(44px - var(--ctrl-h)));
+    gap: var(--patch-btn-gap);
+  }
+  .rw-app #rom-weaver-list-patch-stack > .card.patch :is(.phandle, .patch-menu-btn) {
+    position: relative;
+  }
+  .rw-app #rom-weaver-list-patch-stack > .card.patch :is(.phandle, .patch-menu-btn)::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    content: "";
+    translate: -50% -50%;
+  }
+}
+/* Pair patch cards on wide screens while keeping workflow stages linear. */
+@media (min-width: 1100px) {
+  .rw-app #rom-weaver-container > * {
+    min-width: 0;
+  }
+  .rw-app #rom-weaver-container > #rom-weaver-row-patch-stack {
+    border-block-start: 1px solid var(--seam-soft);
+  }
+  .rw-app #rom-weaver-list-patch-stack.patch-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .rw-app #rom-weaver-list-patch-stack > .card.patch:only-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.rw-app .panel.workflow .step:last-child {
+  padding-block-end: 4px;
+}
+/* Keep workflow rails consistent across breakpoints. */
+.rw-app .panel.workflow .step {
+  background: transparent;
+  border: 0;
+}
+
+/* Idle stages use a quiet divider; woven and fault stages use the animated
+   status seam from workbench.css. */
+.rw-app .panel.workflow .step:not(.is-woven):not(.is-fault)::before,
+.rw-app .panel.workflow .step ~ .ghost-steps::before {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  content: "";
+  background: var(--seam-strong);
+}
+.rw-app .panel.workflow .ghost-steps {
+  position: relative;
+}
+.rw-app .panel.workflow .step > .step-head {
+  gap: var(--sp-s);
+  align-items: center;
+  min-height: 38px;
+  padding: var(--step-pt) 0 2px;
+  border: 0;
+  border-radius: 0;
+}
+/* When the panel head's bare controls still reach the title (panel-head-fit.ts),
+   the title row stops short of them and the title takes an ellipsis. */
+.rw-app .panel.workflow .step > .step-head[data-head-crowded] {
+  padding-inline-end: var(--panel-head-room);
+}
+.rw-app .panel.workflow .step > .step-head[data-head-crowded] > .step-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rw-app .panel.workflow .step > .step-body {
+  padding-inline: 0;
+}
+
+.rw-app .panel.workflow .unified-drop-step .drop:not(.hero) {
+  min-height: 64px;
+  padding-block: 12px;
+}

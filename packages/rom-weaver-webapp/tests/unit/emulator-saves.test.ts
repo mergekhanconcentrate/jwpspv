@@ -1,0 +1,956 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createEmulatorSaveExport,
+  configureEmulatorSaveStorage,
+  clearPendingTestSave,
+  clearEmulatorSavePreview,
+  deleteEmulatorSave,
+  importEmulatorSave,
+  importEmulatorSavePart,
+  registerEmulatorSaveBridge,
+  listEmulatorSaves,
+  loadDroppedSram,
+  parseSerializedEmulatorSave,
+  readPendingTestSave,
+  readPendingTestSaves,
+  replaceEmulatorSaveSram,
+  setEmulatorSavePreview,
+  stagePendingTestSave,
+  serializeEmulatorSave,
+  writeEmulatorSave,
+  type EmulatorSaveRecord,
+} from "../../src/storage/browser/emulator-saves.ts";
+
+type FakeRequest = {
+  error: Error | null;
+  onerror: (() => void) | null;
+  onsuccess: (() => void) | null;
+  onupgradeneeded: (() => void) | null;
+  result: unknown;
+};
+
+type FakeCursor = {
+  continue: () => void;
+  update: (value: unknown) => void;
+  value: unknown;
+};
+
+type FakeCursorRequest = {
+  error: Error | null;
+  onerror: (() => void) | null;
+  onsuccess: (() => void) | null;
+  result: FakeCursor | null;
+};
+
+type FakeTransaction = {
+  abort: () => void;
+  aborted: boolean;
+  pendingRequests: number;
+  error: Error | null;
+  onabort: (() => void) | null;
+  oncomplete: (() => void) | null;
+  onerror: (() => void) | null;
+  objectStore: (name: string) => FakeObjectStore;
+};
+
+class FakeObjectStore {
+  constructor(
+    private readonly values: Map<string, unknown>,
+    private readonly transaction: FakeTransaction,
+  ) {}
+
+  get(key: string): FakeRequest {
+    return this.finish(() => this.values.get(key));
+  }
+
+  getAll(): FakeRequest {
+    return this.finish(() => [...this.values.values()]);
+  }
+
+  put(value: unknown, key: string): FakeRequest {
+    return this.finish(() => {
+      this.values.set(key, value);
+      return key;
+    });
+  }
+
+  openCursor(): FakeCursorRequest {
+    const entries = [...this.values.entries()];
+    const request: FakeCursorRequest = { error: null, onerror: null, onsuccess: null, result: null };
+    let index = 0;
+    const step = () => {
+      queueMicrotask(() => {
+        const entry = entries[index];
+        index += 1;
+        if (!entry) {
+          request.result = null;
+          request.onsuccess?.();
+          return;
+        }
+        const [key, value] = entry;
+        request.result = {
+          continue: step,
+          update: (next: unknown) => this.values.set(key, next),
+          value,
+        };
+        request.onsuccess?.();
+      });
+    };
+    step();
+    return request;
+  }
+
+  delete(key: string): FakeRequest {
+    return this.finish(() => {
+      this.values.delete(key);
+      return undefined;
+    });
+  }
+
+  private finish(result: () => unknown): FakeRequest {
+    const request: FakeRequest = {
+      error: null,
+      onerror: null,
+      onsuccess: null,
+      onupgradeneeded: null,
+      result: undefined,
+    };
+    this.transaction.pendingRequests += 1;
+    queueMicrotask(() => {
+      request.result = result();
+      request.onsuccess?.();
+      this.transaction.pendingRequests -= 1;
+      if (!this.transaction.aborted && this.transaction.pendingRequests === 0) this.transaction.oncomplete?.();
+    });
+    return request;
+  }
+}
+
+class FakeDatabase {
+  readonly objectStoreNames = { contains: (name: string) => this.stores.has(name) };
+  private readonly stores = new Map<string, Map<string, unknown>>([["games", new Map()]]);
+
+  createObjectStore(name: string) {
+    const values = new Map<string, unknown>();
+    this.stores.set(name, values);
+    return new FakeObjectStore(values, this.createTransaction(name, "readwrite"));
+  }
+
+  seed(key: string, value: unknown) {
+    this.stores.get("games")?.set(key, value);
+  }
+
+  stored(key: string) {
+    return this.stores.get("games")?.get(key);
+  }
+
+  transaction(name = "games", mode: IDBTransactionMode = "readonly") {
+    return this.createTransaction(name, mode);
+  }
+
+  private createTransaction(name: string, _mode: IDBTransactionMode): FakeTransaction {
+    const transaction = {} as FakeTransaction;
+    transaction.error = null;
+    transaction.aborted = false;
+    transaction.pendingRequests = 0;
+    transaction.abort = () => {
+      transaction.aborted = true;
+      queueMicrotask(() => transaction.onabort?.());
+    };
+    transaction.onabort = null;
+    transaction.onerror = null;
+    transaction.oncomplete = null;
+    transaction.objectStore = () => {
+      const values = this.stores.get(name);
+      if (!values) throw new Error(`Missing fake object store: ${name}`);
+      return new FakeObjectStore(values, transaction);
+    };
+    return transaction;
+  }
+
+  close() {
+    // The fake database has no resources to release.
+  }
+}
+
+// `upgrade: false` stands in for a database already on the current version, so
+// the open runs without the migration the upgrade would otherwise perform.
+const createFakeIndexedDb = (database = new FakeDatabase(), { upgrade = true } = {}) => {
+  const factory = {
+    databases() {
+      if (this !== factory) throw new Error("IDBFactory.databases requires its receiver.");
+      return Promise.resolve([]);
+    },
+    open: () => {
+      const request: FakeRequest & { transaction: FakeTransaction } = {
+        error: null,
+        onerror: null,
+        onsuccess: null,
+        onupgradeneeded: null,
+        result: database,
+        transaction: database.transaction(),
+      };
+      queueMicrotask(() => {
+        if (upgrade) request.onupgradeneeded?.();
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  };
+  return factory as unknown as IDBFactory;
+};
+
+const record: EmulatorSaveRecord = {
+  gameId: "rom-weaver-nes",
+  gameName: "rom-weaver-nes",
+  label: "Some Game (USA).nes",
+  sram: new Uint8Array([4, 5, 6]),
+  state: new Uint8Array([1, 2, 3]),
+  updatedAt: 1,
+};
+
+const sha1 = "0123456789abcdef0123456789abcdef01234567";
+
+beforeEach(() => {
+  vi.stubGlobal("indexedDB", createFakeIndexedDb());
+});
+
+describe("emulator saves", () => {
+  it("migrates suffixed CHD saves without losing bytes or metadata", async () => {
+    const database = new FakeDatabase();
+    const legacy = { ...record, gameId: `${sha1}.chd`, gameName: `${sha1}.chd` };
+    database.seed(legacy.gameId, legacy);
+    vi.stubGlobal("indexedDB", createFakeIndexedDb(database));
+    expect((await listEmulatorSaves()).find((save) => save.gameId === sha1)).toEqual({
+      ...legacy,
+      gameId: sha1,
+      gameName: sha1,
+    });
+    expect(database.stored(legacy.gameId)).toBeUndefined();
+  });
+
+  it("preserves conflicting CHD saves while filling missing canonical parts", async () => {
+    const database = new FakeDatabase();
+    const legacy = { ...record, gameId: `${sha1}.chd`, gameName: `${sha1}.chd` };
+    const canonical = {
+      ...record,
+      gameId: sha1,
+      gameName: sha1,
+      sram: undefined,
+      state: new Uint8Array([9]),
+      label: "Canonical",
+      updatedAt: 5,
+    };
+    database.seed(legacy.gameId, legacy);
+    database.seed(sha1, canonical);
+    vi.stubGlobal("indexedDB", createFakeIndexedDb(database));
+    expect((await listEmulatorSaves()).find((save) => save.gameId === sha1)).toEqual({
+      ...canonical,
+      sram: legacy.sram,
+    });
+    expect(database.stored(`${sha1}.chd-conflict`)).toEqual({ ...legacy, gameId: `${sha1}.chd-conflict` });
+    database.seed(legacy.gameId, { ...legacy, label: "Another legacy save" });
+    await listEmulatorSaves();
+    expect(database.stored(`${sha1}.chd-conflict`)).toEqual({ ...legacy, gameId: `${sha1}.chd-conflict` });
+    expect(database.stored(`${sha1}.chd-conflict-1`)).toEqual({
+      ...legacy,
+      gameId: `${sha1}.chd-conflict-1`,
+      label: "Another legacy save",
+    });
+    await deleteEmulatorSave(sha1);
+    expect((await listEmulatorSaves()).find((save) => save.gameId === sha1)).toBeUndefined();
+  });
+
+  it("stages and reads a defensive copy of one pending test save", async () => {
+    const data = new Uint8Array([1, 2, 3]);
+    const staged = await stagePendingTestSave({
+      data,
+      fileName: "  Zelda.srm  ",
+      platform: " nes ",
+      gameId: " zelda ",
+      romSha1: ` ${sha1.toUpperCase()} `,
+    });
+    data[0] = 9;
+    staged.bytes[1] = 9;
+
+    expect(staged).toMatchObject({ fileName: "Zelda.srm", platform: "nes", gameId: "zelda", romSha1: sha1 });
+    expect((await readPendingTestSave())?.bytes).toEqual(new Uint8Array([1, 2, 3]));
+
+    const read = await readPendingTestSave();
+    if (!read) throw new Error("Expected a staged pending test save.");
+    read.bytes[2] = 9;
+    expect((await readPendingTestSave())?.bytes).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("stages a dropped save that names no game", async () => {
+    const staged = await stagePendingTestSave({ data: new Uint8Array([5]), fileName: "game.sav" });
+
+    expect(staged).not.toHaveProperty("platform");
+    expect(staged).not.toHaveProperty("gameId");
+    expect(await readPendingTestSave()).toMatchObject({ bytes: new Uint8Array([5]), fileName: "game.sav" });
+    await expect(
+      stagePendingTestSave({ data: new Uint8Array([5]), fileName: "game.sav", platform: "nes" }),
+    ).rejects.toThrow("requires a game ID");
+  });
+
+  it("stores a dropped SRAM only when its ROM has none stored", async () => {
+    expect(await loadDroppedSram(sha1.toUpperCase(), new Uint8Array([1, 2]), "game.nes")).toBe("stored");
+    expect(await loadDroppedSram(sha1, new Uint8Array([3]), "game.nes")).toBe("preview");
+    expect((await listEmulatorSaves()).find((save) => save.gameId === sha1)).toMatchObject({
+      label: "game.nes",
+      sram: new Uint8Array([1, 2]),
+    });
+    clearEmulatorSavePreview(sha1);
+  });
+
+  it("previews a dropped SRAM when storage cannot keep it", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    try {
+      expect(await loadDroppedSram(sha1, new Uint8Array([1]), "game.nes")).toBe("preview");
+    } finally {
+      clearEmulatorSavePreview(sha1);
+    }
+  });
+
+  it("only previews a dropped SRAM while save storage is off", async () => {
+    configureEmulatorSaveStorage(false);
+    try {
+      expect(await loadDroppedSram(sha1, new Uint8Array([1]), "game.nes")).toBe("preview");
+    } finally {
+      configureEmulatorSaveStorage(true);
+      clearEmulatorSavePreview(sha1);
+    }
+    expect(await listEmulatorSaves()).toEqual([]);
+  });
+
+  it("keeps a held save only in this page while save storage is off", async () => {
+    await stagePendingTestSave({ data: new Uint8Array([4]), fileName: "older.sav" });
+    configureEmulatorSaveStorage(false);
+    try {
+      const staged = await stagePendingTestSave({ data: new Uint8Array([5]), fileName: "game.sav" });
+
+      expect(staged.memoryOnly).toBe(true);
+      expect(await readPendingTestSave()).toMatchObject({ fileName: "game.sav", memoryOnly: true });
+      vi.resetModules();
+      const reloaded = await import("../../src/storage/browser/emulator-saves.ts");
+      expect(await reloaded.readPendingTestSave()).toBeUndefined();
+    } finally {
+      configureEmulatorSaveStorage(true);
+    }
+    await clearPendingTestSave();
+    expect(await readPendingTestSave()).toBeUndefined();
+  });
+
+  it("holds a save in memory while storage is off even when IndexedDB is missing", async () => {
+    configureEmulatorSaveStorage(false);
+    vi.stubGlobal("indexedDB", undefined);
+    try {
+      await stagePendingTestSave({ data: new Uint8Array([5]), fileName: "game.sav" });
+      expect(await readPendingTestSave()).toMatchObject({ bytes: new Uint8Array([5]), memoryOnly: true });
+    } finally {
+      configureEmulatorSaveStorage(true);
+      vi.stubGlobal("indexedDB", createFakeIndexedDb());
+      await clearPendingTestSave();
+    }
+  });
+
+  it.each(["missing", "denied"])("consumes a memory-only held save when IndexedDB is %s", async (availability) => {
+    configureEmulatorSaveStorage(false);
+    vi.stubGlobal(
+      "indexedDB",
+      availability === "missing"
+        ? undefined
+        : {
+            open: () => {
+              throw new Error("IndexedDB denied");
+            },
+          },
+    );
+    try {
+      await stagePendingTestSave({ data: new Uint8Array([5]), fileName: "game.sav", slot: "dropped" });
+      await expect(clearPendingTestSave("dropped")).resolves.toBeUndefined();
+      expect(await readPendingTestSaves()).toEqual([]);
+      vi.stubGlobal("indexedDB", createFakeIndexedDb());
+    } finally {
+      configureEmulatorSaveStorage(true);
+      vi.stubGlobal("indexedDB", createFakeIndexedDb());
+      await clearPendingTestSave();
+    }
+  });
+
+  it("keeps a replacement save when an earlier discard finishes", async () => {
+    const database = new FakeDatabase();
+    vi.stubGlobal("indexedDB", createFakeIndexedDb(database));
+    configureEmulatorSaveStorage(false);
+    let releaseDeletion: () => void = vi.fn();
+    let deletionReached: () => void = vi.fn();
+    const deletionPending = new Promise<void>((resolve) => {
+      deletionReached = resolve;
+    });
+    const originalTransaction = database.transaction.bind(database);
+    let holdNextWrite = false;
+    const transactionSpy = vi.spyOn(database, "transaction").mockImplementation((name, mode) => {
+      const transaction = originalTransaction(name, mode);
+      if (mode === "readwrite" && holdNextWrite) {
+        holdNextWrite = false;
+        let oncomplete: (() => void) | null = null;
+        Object.defineProperty(transaction, "oncomplete", {
+          get: () => () => {
+            releaseDeletion = () => oncomplete?.();
+            deletionReached();
+          },
+          set: (callback: (() => void) | null) => {
+            oncomplete = callback;
+          },
+        });
+      }
+      return transaction;
+    });
+    try {
+      await stagePendingTestSave({ data: new Uint8Array([65]), fileName: "A.sav", slot: "dropped" });
+      holdNextWrite = true;
+      const discard = clearPendingTestSave("dropped");
+      await deletionPending;
+      await stagePendingTestSave({ data: new Uint8Array([66]), fileName: "B.sav", slot: "dropped" });
+      releaseDeletion();
+      await discard;
+      expect(await readPendingTestSaves()).toMatchObject([{ fileName: "B.sav", bytes: new Uint8Array([66]) }]);
+    } finally {
+      releaseDeletion();
+      transactionSpy.mockRestore();
+      configureEmulatorSaveStorage(true);
+      await clearPendingTestSave();
+    }
+  });
+
+  it("keeps a dropped save and a Save editor hand-off in separate slots, newest first", async () => {
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(10);
+      await stagePendingTestSave({ data: new Uint8Array([1]), fileName: "edit.sav", gameId: "g", platform: "gba" });
+      now.mockReturnValue(20);
+      await stagePendingTestSave({ data: new Uint8Array([2]), fileName: "drop.srm", slot: "dropped" });
+      expect((await readPendingTestSaves()).map((save) => [save.fileName, save.slot])).toEqual([
+        ["drop.srm", "dropped"],
+        ["edit.sav", "handoff"],
+      ]);
+
+      await clearPendingTestSave("handoff");
+      expect((await readPendingTestSaves()).map((save) => save.fileName)).toEqual(["drop.srm"]);
+      await clearPendingTestSave();
+      expect(await readPendingTestSaves()).toEqual([]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("replaces and clears the fixed pending test save", async () => {
+    await stagePendingTestSave({ data: new Uint8Array([1]), fileName: "first.sav", platform: "gba", gameId: "first" });
+    await stagePendingTestSave({
+      data: new Blob([new Uint8Array([7, 8])]),
+      fileName: "second.sav",
+      platform: "gba",
+      gameId: "second",
+    });
+
+    expect(await readPendingTestSave()).toMatchObject({
+      bytes: new Uint8Array([7, 8]),
+      fileName: "second.sav",
+      gameId: "second",
+    });
+    await clearPendingTestSave();
+    expect(await readPendingTestSave()).toBeUndefined();
+  });
+
+  it("adds pending-save storage without changing existing game records", async () => {
+    const database = new FakeDatabase();
+    database.seed(record.gameId, record);
+    vi.stubGlobal("indexedDB", createFakeIndexedDb(database));
+
+    await stagePendingTestSave({ data: new Uint8Array([7]), fileName: "save.srm", platform: "nes", gameId: "game" });
+
+    expect(await listEmulatorSaves()).toEqual([record]);
+    expect(database.stored(record.gameId)).toEqual(record);
+  });
+
+  it("rejects invalid pending test saves before writing", async () => {
+    await expect(
+      stagePendingTestSave({ data: new Uint8Array(), fileName: "save.srm", platform: "nes", gameId: "game" }),
+    ).rejects.toThrow("uploaded emulator save is empty");
+    await expect(
+      stagePendingTestSave({ data: new Uint8Array([1]), fileName: " ", platform: "nes", gameId: "game" }),
+    ).rejects.toThrow("requires a file name");
+    await expect(
+      stagePendingTestSave({
+        data: new Uint8Array([1]),
+        fileName: "save.srm",
+        platform: "nes",
+        gameId: "game",
+        romSha1: "invalid",
+      }),
+    ).rejects.toThrow("40-character SHA-1 checksum");
+  });
+
+  it("round-trips the export format and app-owned IndexedDB record", async () => {
+    const serialized = serializeEmulatorSave(record);
+    const parsed = parseSerializedEmulatorSave(serialized);
+    expect(parsed.state).toEqual(record.state);
+    expect(parsed.sram).toEqual(record.sram);
+
+    await writeEmulatorSave(record);
+    expect(await listEmulatorSaves()).toEqual([{ ...record, updatedAt: expect.any(Number) }]);
+
+    const exported = createEmulatorSaveExport(record);
+    const imported = await importEmulatorSave(exported.blob);
+    expect(imported.gameId).toBe(record.gameId);
+    expect(imported.state).toEqual(record.state);
+    expect(imported.sram).toEqual(record.sram);
+  });
+
+  it("stores display metadata beside the derived key", async () => {
+    await writeEmulatorSave(record);
+    const [stored] = await listEmulatorSaves();
+    expect(Object.keys(stored || {}).sort()).toEqual(["gameId", "gameName", "label", "sram", "state", "updatedAt"]);
+    expect(JSON.parse(serializeEmulatorSave(record))).toHaveProperty("label", record.label);
+  });
+
+  it("replaces only SRAM and preserves the selected record metadata and state", async () => {
+    await writeEmulatorSave(record);
+    const replaced = await replaceEmulatorSaveSram(record.gameId, new Uint8Array([8, 9]), record.sram);
+    expect(replaced).toMatchObject({ gameId: record.gameId, gameName: record.gameName, label: record.label });
+    expect(replaced.sram).toEqual(new Uint8Array([8, 9]));
+    expect(replaced.state).toEqual(record.state);
+  });
+
+  it("rejects a stale SRAM replacement", async () => {
+    await writeEmulatorSave(record);
+    await replaceEmulatorSaveSram(record.gameId, new Uint8Array([8, 9]), record.sram);
+    await expect(replaceEmulatorSaveSram(record.gameId, new Uint8Array([7]), record.sram)).rejects.toThrow(
+      "stored SRAM changed",
+    );
+    expect((await listEmulatorSaves())[0]?.sram).toEqual(new Uint8Array([8, 9]));
+  });
+
+  it("keeps the ROM name a version 1 record carries", async () => {
+    const database = new FakeDatabase();
+    database.seed(record.gameId, { ...record, label: "Some Game (USA).nes" });
+    vi.stubGlobal("indexedDB", createFakeIndexedDb(database));
+
+    await listEmulatorSaves();
+    await vi.waitFor(() => {
+      expect(database.stored(record.gameId)).toMatchObject({ gameId: record.gameId });
+      expect(database.stored(record.gameId)).toHaveProperty("label", "Some Game (USA).nes");
+    });
+  });
+
+  it("keeps the ROM name without an upgrade", async () => {
+    const database = new FakeDatabase();
+    database.seed(record.gameId, { ...record, label: "Some Game (USA).nes" });
+    vi.stubGlobal("indexedDB", createFakeIndexedDb(database, { upgrade: false }));
+
+    await listEmulatorSaves();
+    await vi.waitFor(() => {
+      expect(database.stored(record.gameId)).toMatchObject({ gameId: record.gameId });
+      expect(database.stored(record.gameId)).toHaveProperty("label", "Some Game (USA).nes");
+    });
+  });
+
+  it("lists the most recently saved game first", async () => {
+    const database = new FakeDatabase();
+    // Seeded rather than written so the timestamps differ; `writeEmulatorSave`
+    // stamps `Date.now()`, which ties within a single millisecond.
+    database.seed("rom-weaver-a", { ...record, gameId: "rom-weaver-a", gameName: "rom-weaver-a", updatedAt: 10 });
+    database.seed("rom-weaver-z", { ...record, gameId: "rom-weaver-z", gameName: "rom-weaver-z", updatedAt: 20 });
+    vi.stubGlobal("indexedDB", createFakeIndexedDb(database, { upgrade: false }));
+
+    const listed = await listEmulatorSaves();
+    expect(listed.map((entry) => entry.gameId)).toEqual(["rom-weaver-z", "rom-weaver-a"]);
+  });
+
+  it("restores the ROM name from a version 1 export", async () => {
+    const legacy = JSON.stringify({
+      ...JSON.parse(serializeEmulatorSave(record)),
+      label: "Some Game (USA).nes",
+      version: 1,
+    });
+    const imported = await importEmulatorSave(new Blob([legacy]));
+    expect(imported).toHaveProperty("label", "Some Game (USA).nes");
+    expect(imported.state).toEqual(record.state);
+  });
+
+  it("limits imported display names", () => {
+    const serialized = JSON.stringify({
+      ...JSON.parse(serializeEmulatorSave(record)),
+      label: "x".repeat(256),
+    });
+    expect(parseSerializedEmulatorSave(serialized).label).toHaveLength(255);
+  });
+
+  it("imports raw SRAM and save-state bytes with a normalized SHA-1", async () => {
+    const importedSram = await importEmulatorSavePart({
+      data: new Blob([new Uint8Array([7, 8, 9])]),
+      part: "sram",
+      sha1: `  ${sha1.toUpperCase()}  `,
+    });
+    expect(importedSram).toMatchObject({ gameId: sha1, gameName: sha1, label: "Imported save" });
+    expect(importedSram.sram).toEqual(new Uint8Array([7, 8, 9]));
+
+    const importedState = await importEmulatorSavePart({
+      data: new Uint8Array([1, 2, 3]),
+      part: "state",
+      sha1,
+    });
+    expect(importedState.sram).toEqual(new Uint8Array([7, 8, 9]));
+    expect(importedState.state).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("rejects invalid direct-import SHA-1 and data", async () => {
+    await expect(
+      importEmulatorSavePart({ data: new Uint8Array([1]), part: "sram", sha1: "not-a-sha-1" }),
+    ).rejects.toThrow("40-character SHA-1 checksum");
+    await expect(importEmulatorSavePart({ data: new Uint8Array(), part: "state", sha1 })).rejects.toThrow(
+      "uploaded emulator save is empty",
+    );
+
+    const arrayBuffer = vi.fn();
+    const oversized = { arrayBuffer, size: 128 * 1024 * 1024 + 1 } as unknown as Blob;
+    await expect(importEmulatorSavePart({ data: oversized, part: "state", sha1 })).rejects.toThrow(
+      "uploaded emulator save is too large",
+    );
+    expect(arrayBuffer).not.toHaveBeenCalled();
+  });
+
+  it("merges a direct import with existing save parts and metadata", async () => {
+    const existing: EmulatorSaveRecord = {
+      ...record,
+      gameId: sha1,
+      gameName: sha1,
+      label: "Known ROM.nes",
+    };
+    await writeEmulatorSave(existing);
+
+    const imported = await importEmulatorSavePart({
+      data: new Uint8Array([10, 11]),
+      part: "state",
+      sha1: sha1.toUpperCase(),
+    });
+
+    expect(imported).toMatchObject({ gameId: sha1, gameName: sha1, label: existing.label });
+    expect(imported.sram).toEqual(existing.sram);
+    expect(imported.state).toEqual(new Uint8Array([10, 11]));
+  });
+
+  it("rejects malformed save files and deletes a whole game record", async () => {
+    expect(() => parseSerializedEmulatorSave("{}")).toThrow("The selected file is not a rom-weaver EmulatorJS save.");
+
+    await writeEmulatorSave(record);
+    await deleteEmulatorSave(record.gameId);
+    expect(await listEmulatorSaves()).toEqual([]);
+  });
+
+  it("rejects malformed payloads and unsupported import parts", async () => {
+    const database = new FakeDatabase();
+    database.seed("invalid", { gameId: "invalid", gameName: "invalid", state: { nope: true } });
+    vi.stubGlobal("indexedDB", createFakeIndexedDb(database, { upgrade: false }));
+    expect(await listEmulatorSaves()).toEqual([]);
+    expect(() => parseSerializedEmulatorSave("not json")).toThrow("selected file is not valid JSON");
+    expect(() =>
+      parseSerializedEmulatorSave(JSON.stringify({ format: "wrong", version: 3, gameId: "id", gameName: "name" })),
+    ).toThrow("not a rom-weaver EmulatorJS save");
+    expect(() =>
+      parseSerializedEmulatorSave(
+        JSON.stringify({ format: "rom-weaver-emulator-save", version: 3, gameId: "id", gameName: "name" }),
+      ),
+    ).toThrow("contains no save-state or SRAM data");
+    expect(() =>
+      parseSerializedEmulatorSave(
+        JSON.stringify({
+          format: "rom-weaver-emulator-save",
+          version: 3,
+          gameId: "id",
+          gameName: "name",
+          state: "no!",
+        }),
+      ),
+    ).toThrow("Invalid save-state data");
+    await expect(importEmulatorSavePart({ data: new Uint8Array([1]), part: "other" as never, sha1 })).rejects.toThrow(
+      "save part is not supported",
+    );
+    await expect(importEmulatorSavePart({ data: {} as never, part: "state", sha1 })).rejects.toThrow(
+      "not valid byte data",
+    );
+    const oversized = { size: 128 * 1024 * 1024 + 1, text: vi.fn() } as never;
+    await expect(importEmulatorSave(oversized)).rejects.toThrow("save file is too large");
+    vi.stubGlobal("indexedDB", undefined);
+    await expect(listEmulatorSaves()).rejects.toThrow("save storage is unavailable");
+  });
+
+  it("answers emulator save requests with the persisted SRAM", async () => {
+    const source = { postMessage: vi.fn() };
+    const listeners: Array<(event: MessageEvent<unknown>) => void> = [];
+    const host = {
+      origin: "https://app.test",
+      location: { origin: "https://app.test" },
+      removeEventListener: vi.fn(),
+      addEventListener: (_type: string, listener: (event: MessageEvent<unknown>) => void) => {
+        listeners.push(listener);
+      },
+    };
+    const frame = {
+      ownerDocument: { defaultView: host },
+      contentWindow: source,
+      isConnected: true,
+      hasAttribute: () => false,
+    } as unknown as HTMLIFrameElement;
+    await writeEmulatorSave(record);
+    const unregister = registerEmulatorSaveBridge(frame, record.gameId);
+
+    listeners[0]?.({
+      data: {
+        gameId: record.gameId,
+        kind: "request-load-sram",
+        source: "rom-weaver-emulator",
+      },
+      source,
+      origin: host.location.origin,
+    } as unknown as MessageEvent<unknown>);
+
+    await vi.waitFor(() => expect(source.postMessage).toHaveBeenCalled());
+    expect(source.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: record.sram,
+        gameId: record.gameId,
+        kind: "load-sram",
+        source: "rom-weaver-emulator",
+      }),
+      host.location.origin,
+    );
+
+    const preview = new Uint8Array([4, 5]);
+    setEmulatorSavePreview(record.gameId, preview);
+    preview[0] = 99;
+    source.postMessage.mockClear();
+    listeners[0]?.({
+      data: { gameId: record.gameId, kind: "request-load-sram", source: "rom-weaver-emulator" },
+      source,
+      origin: host.location.origin,
+    } as unknown as MessageEvent<unknown>);
+    await vi.waitFor(() =>
+      expect(source.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ data: new Uint8Array([4, 5]), kind: "load-sram" }),
+        host.location.origin,
+      ),
+    );
+    listeners[0]?.({
+      data: {
+        data: new Uint8Array([1, 2]),
+        gameId: record.gameId,
+        kind: "save-sram",
+        source: "rom-weaver-emulator",
+      },
+      source,
+      origin: host.location.origin,
+    } as unknown as MessageEvent<unknown>);
+    expect((await listEmulatorSaves())[0]?.sram).toEqual(record.sram);
+    clearEmulatorSavePreview(record.gameId);
+
+    source.postMessage.mockClear();
+    listeners[0]?.({
+      data: {
+        data: new Uint8Array([9, 8]),
+        gameId: record.gameId,
+        gameName: "Game",
+        kind: "save-state",
+        source: "rom-weaver-emulator",
+      },
+      source,
+      origin: host.location.origin,
+    } as unknown as MessageEvent<unknown>);
+    await vi.waitFor(async () => expect((await listEmulatorSaves())[0]?.state).toEqual(new Uint8Array([9, 8])));
+    listeners[0]?.({
+      data: {
+        data: new Uint8Array([6, 7]),
+        gameId: record.gameId,
+        gameName: "Game",
+        kind: "save-sram",
+        source: "rom-weaver-emulator",
+      },
+      source,
+      origin: host.location.origin,
+    } as unknown as MessageEvent<unknown>);
+    await vi.waitFor(async () => expect((await listEmulatorSaves())[0]?.sram).toEqual(new Uint8Array([6, 7])));
+    source.postMessage.mockClear();
+    listeners[0]?.({
+      data: {
+        gameId: record.gameId,
+        kind: "request-load-state",
+        source: "rom-weaver-emulator",
+      },
+      source,
+      origin: host.location.origin,
+    } as unknown as MessageEvent<unknown>);
+    await vi.waitFor(() =>
+      expect(source.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "load-state" }),
+        host.location.origin,
+      ),
+    );
+    listeners[0]?.({ data: { source: "other", kind: "save-state", gameId: record.gameId } });
+    listeners[0]?.({ data: { source: "rom-weaver-emulator", kind: "save-state", gameId: record.gameId, data: null } });
+    listeners[0]?.({ data: { source: "rom-weaver-emulator", kind: "other", gameId: record.gameId } });
+
+    source.postMessage.mockClear();
+    configureEmulatorSaveStorage(false);
+    listeners[0]?.({
+      data: {
+        gameId: record.gameId,
+        kind: "request-load-sram",
+        source: "rom-weaver-emulator",
+      },
+      source,
+      origin: host.location.origin,
+    } as unknown as MessageEvent<unknown>);
+    expect(source.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ data: null, kind: "load-sram" }),
+      host.location.origin,
+    );
+    configureEmulatorSaveStorage(true);
+    unregister();
+  });
+});
+
+describe("emulator save bridge session isolation", () => {
+  const gameId = "a".repeat(40);
+  const otherGameId = "b".repeat(40);
+  const origin = "https://app.test";
+  const setup = (opaque = false) => {
+    const listeners = new Set<(event: MessageEvent<unknown>) => void>();
+    const host = {
+      origin,
+      location: { origin },
+      addEventListener: (_type: string, listener: (event: MessageEvent<unknown>) => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: (event: MessageEvent<unknown>) => void) =>
+        listeners.delete(listener),
+    };
+    const source = { postMessage: vi.fn() };
+    const frame = {
+      ownerDocument: { defaultView: host },
+      contentWindow: source,
+      isConnected: true,
+      hasAttribute: () => opaque,
+      sandbox: { contains: () => false },
+    };
+    const register = (id = gameId) => registerEmulatorSaveBridge(frame as unknown as HTMLIFrameElement, id);
+    const send = (overrides: Record<string, unknown> = {}, data: Record<string, unknown> = {}) => {
+      const event = {
+        source,
+        origin: opaque ? "null" : origin,
+        data: { source: "rom-weaver-emulator", gameId, kind: "request-load-sram", ...data },
+        ...overrides,
+      } as unknown as MessageEvent<unknown>;
+      for (const listener of listeners) listener(event);
+    };
+    return { frame, source, listeners, register, send };
+  };
+
+  it("rejects foreign sources, origins, mismatched games, and disconnected frames before storage access", () => {
+    const session = setup();
+    const unregister = session.register();
+    setEmulatorSavePreview(gameId, new Uint8Array([17, 42, 99]));
+    const open = vi.spyOn(indexedDB, "open");
+    const foreign = { postMessage: vi.fn() };
+    for (const kind of ["request-load-sram", "request-load-state", "save-sram", "save-state"]) {
+      const data = { kind, data: new Uint8Array([9]) };
+      session.send({ source: foreign }, data);
+      session.send({ source: null }, data);
+      session.send({ origin: "https://untrusted.invalid" }, data);
+      session.send({ origin: "null" }, data);
+      session.send({}, { ...data, gameId: otherGameId });
+    }
+    expect(open).not.toHaveBeenCalled();
+    expect(foreign.postMessage).not.toHaveBeenCalled();
+    expect(session.source.postMessage).not.toHaveBeenCalled();
+    session.frame.isConnected = false;
+    session.send();
+    expect(session.source.postMessage).not.toHaveBeenCalled();
+    session.frame.isConnected = true;
+    session.send();
+    expect(session.source.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ data: new Uint8Array([17, 42, 99]) }),
+      origin,
+    );
+    unregister();
+    clearEmulatorSavePreview(gameId);
+  });
+
+  it("revokes disposed sessions even if an already queued listener runs after remount", () => {
+    const old = setup();
+    const unregister = old.register();
+    const queued = [...old.listeners][0];
+    setEmulatorSavePreview(gameId, new Uint8Array([1]));
+    unregister();
+    const current = setup();
+    const disposeCurrent = current.register();
+    queued?.({
+      source: old.source,
+      origin,
+      data: { source: "rom-weaver-emulator", gameId, kind: "request-load-sram" },
+    } as unknown as MessageEvent<unknown>);
+    current.send({ source: old.source });
+    expect(old.source.postMessage).not.toHaveBeenCalled();
+    expect(current.source.postMessage).not.toHaveBeenCalled();
+    current.send();
+    expect(current.source.postMessage).toHaveBeenCalledOnce();
+    disposeCurrent();
+    clearEmulatorSavePreview(gameId);
+  });
+
+  it("does not deliver an in-flight stored save read to a disposed session", async () => {
+    await writeEmulatorSave({ gameId, gameName: gameId, label: "Synthetic", updatedAt: 1, sram: new Uint8Array([3]) });
+    const session = setup();
+    const unregister = session.register();
+    const read = vi.spyOn(indexedDB, "open");
+    session.send();
+    expect(read).toHaveBeenCalled();
+    unregister();
+    // Drain the same asynchronous database work before checking the old reply.
+    await listEmulatorSaves();
+    expect(session.source.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("supports exact opaque-origin iframe sources without accepting other null-origin windows", () => {
+    const session = setup(true);
+    const unregister = session.register();
+    setEmulatorSavePreview(gameId, new Uint8Array([2]));
+    session.send({ source: { postMessage: vi.fn() } });
+    session.send({ origin });
+    expect(session.source.postMessage).not.toHaveBeenCalled();
+    session.send();
+    expect(session.source.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ data: new Uint8Array([2]) }),
+      "*",
+    );
+    unregister();
+    clearEmulatorSavePreview(gameId);
+  });
+
+  it("keeps simultaneous session registrations and cleanup independent", () => {
+    const one = setup();
+    const two = setup();
+    const disposeOne = one.register();
+    const disposeTwo = two.register(otherGameId);
+    setEmulatorSavePreview(gameId, new Uint8Array([1]));
+    setEmulatorSavePreview(otherGameId, new Uint8Array([2]));
+    one.send({}, { gameId: otherGameId });
+    two.send();
+    expect(one.source.postMessage).not.toHaveBeenCalled();
+    expect(two.source.postMessage).not.toHaveBeenCalled();
+    disposeOne();
+    two.send({}, { gameId: otherGameId });
+    expect(two.source.postMessage).toHaveBeenCalledWith(expect.objectContaining({ data: new Uint8Array([2]) }), origin);
+    disposeTwo();
+    clearEmulatorSavePreview(gameId);
+    clearEmulatorSavePreview(otherGameId);
+  });
+});

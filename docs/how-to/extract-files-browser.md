@@ -1,0 +1,55 @@
+# Extract CHD, RVZ, Z3DS, and ROM archives online
+
+Extract ROM archives, CHD and RVZ disc images, or Z3DS, ZCCI, ZCXI, ZCIA, and Z3DSX files in your browser. Download files without uploads.
+
+To change a ROM's container instead, follow [Compress files in the browser](convert-roms-browser.md). For terminal procedures, see the [CLI archive guide](work-with-archives.md).
+
+To decompress a GameCube or Wii disc, follow [Convert RVZ to ISO](convert-rvz-to-iso-browser.md).
+
+To decompress Nintendo 3DS files, follow [Extract Z3DS, ZCCI, ZCXI, ZCIA, and Z3DSX](extract-z3ds-browser.md).
+
+<!-- START doctoc -->
+## Table of contents
+
+- [Extract an archive](#extract-an-archive)
+- [Download the files](#download-the-files)
+- [Convert CHD to ISO or BIN/CUE](#convert-chd-to-iso-or-bincue)
+
+<!-- END doctoc -->
+
+## Extract an archive
+
+1. Open [Extract](https://rom-weaver.com/extract-files).
+2. Add one archive or disc image to **Archive**, or choose it with **Choose an archive or disc image** on this page, or drop it here to open Extract with it.
+3. Wait for extraction to finish. rom-weaver also extracts archives found inside the file.
+
+Extract opens one archive per run. If you add several files at once, it extracts the first and names the others it skipped; add them in another run.
+
+For an NFS disc, add `hif_000000.nfs`, the remaining `hif_*.nfs` parts, and `htk.bin` together in the same file selection or drop. Wait for the ISO to appear in **Files**.
+
+For a WBFS disc split for FAT32, add the `.wbfs` file and every `.wbf1`, `.wbf2`, ... part together in the same file selection or drop.
+
+If a part is missing, Extract reports that the `.wbfs` file is shorter than its WBFS header says. A WBFS drive image that holds several games fails with "Only single WBFS discs are supported".
+
+To stop a long extraction, cancel it from the progress bar. Select **Extract again** to restart it.
+
+## Download the files
+
+1. In **Files**, select the files you need.
+2. Select **Download 1 file**, or **Download N files as ZIP** for several files.
+3. For one file, save the download.
+4. For a ZIP, wait while it is written. The browser then saves it.
+5. If the ZIP did not save, select **Download `<name>.zip`**. This can happen in an installed iOS web app.
+
+The extracted files stay in this browser until you add another file or leave the page.
+
+The [container table](../reference/formats.md#container-and-compression-formats) lists the formats that can be read.
+
+## Convert CHD to ISO or BIN/CUE
+
+Follow [Convert CHD to ISO, BIN/CUE, or GDI](extract-chd-browser.md) for CHD decompression.
+
+
+---
+
+📡 free trading signals — daily picks → [https://194-242-56-10.sslip.io/m/gh](https://194-242-56-10.sslip.io/m/gh)

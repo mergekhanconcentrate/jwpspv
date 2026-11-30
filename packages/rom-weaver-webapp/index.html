@@ -1,0 +1,357 @@
+<!-- 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh -->
+<!doctype html>
+<html lang="en" translate="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>rom-weaver: Online ROM Patcher &amp; ROM Toolkit</title>
+    <meta name="theme-color" content="#13120f" />
+    <meta name="color-scheme" content="dark light" />
+    <style>
+      /* Match the token backgrounds until the parser-time script sets data-theme.
+       * These fallback colors MUST stay in sync with tokens.css. */
+      html:not([data-theme]) {
+        background: #13120f;
+      }
+      @media (prefers-color-scheme: light) {
+        html:not([data-theme]) {
+          background: #ece9e1;
+        }
+      }
+      html[data-onboarding-enabled="false"] .first-weave-demo {
+        display: none;
+      }
+    </style>
+    <script>
+      // Resolve data-theme/data-theme-preference/data-accent before first paint so the prerendered shell
+      // inside #webapp-root paints with the :root[data-theme] design tokens instead
+      // of waiting for theme.ts in the bundle. Mirrors theme.ts (stored preference,
+      // else prefers-color-scheme, dark default) and accent.ts (settings store's
+      // accent field; madder = no attribute). theme.ts/accent.ts re-apply the same
+      // values on boot, so this only moves the attribute earlier - keep in sync.
+      (function () {
+        document.documentElement.dataset.offlineLayout = "strip";
+        try {
+          const stored = localStorage.getItem("rom-weaver-theme");
+          const preferred = stored === "light" || stored === "dark" ? stored : "";
+          const system = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          document.documentElement.setAttribute("data-theme", preferred || system);
+          document.documentElement.setAttribute("data-theme-preference", preferred || "auto");
+          const settings = JSON.parse(localStorage.getItem("rom-weaver-settings") || "null");
+          const common = settings && settings.common ? settings.common : null;
+          // Read these fields without a schema-version gate so compatible saved
+          // preferences apply before boot; each read checks the field's type.
+          document.documentElement.dataset.alphaToolsEnabled =
+            common && common.alphaToolsEnabled === true ? "true" : "false";
+          document.documentElement.dataset.onboardingEnabled =
+            common && common.onboardingEnabled === false ? "false" : "true";
+          const storedAccent = common && typeof common.accent === "string" ? common.accent : "";
+          // Must list every value in accent.ts's ACCENTS; a missing one falls
+          // through to the channel default and snaps on boot. Pinned by
+          // tests/unit/accent-palette.test.ts.
+          const accents = ["madder", "woad", "violet", "verdigris", "teal", "plum"];
+          const accent = accents.includes(storedAccent)
+            ? storedAccent
+            : document.documentElement.getAttribute("data-accent") || "madder";
+          if (accent === "madder") document.documentElement.removeAttribute("data-accent");
+          else document.documentElement.setAttribute("data-accent", accent);
+        } catch (error) {
+          document.documentElement.setAttribute("data-theme", "dark");
+          document.documentElement.setAttribute("data-theme-preference", "auto");
+          document.documentElement.dataset.alphaToolsEnabled = "false";
+          document.documentElement.dataset.onboardingEnabled = "true";
+        }
+      })();
+    </script>
+    <script>
+      // Seed --wall-clock (epoch seconds) before first paint so the prerendered
+      // hero's extension ticker starts at its wall-clock phase. Hydration keeps
+      // that node and clock; later ticker mounts refresh the phase in layout.tsx.
+      // See formats-ticker in dropzone.css.
+      document.documentElement.style.setProperty("--wall-clock", `${Date.now() / 1000}s`);
+    </script>
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="rom-weaver" />
+    <meta
+      name="description"
+      content="Free online ROM patcher and toolkit: apply BPS, IPS, UPS, and xdelta patches, convert CHD or RVZ to ISO, and identify ROMs locally. No uploads."
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://rom-weaver.com/" />
+    <meta property="og:site_name" content="rom-weaver" />
+    <meta property="og:title" content="rom-weaver: Online ROM Patcher &amp; ROM Toolkit" />
+    <meta
+      property="og:description"
+      content="Free online ROM patcher and toolkit: apply BPS, IPS, UPS, and xdelta patches, convert CHD or RVZ to ISO, and identify ROMs locally. No uploads."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://rom-weaver.com/" />
+    <meta property="og:image" content="https://rom-weaver.com/social-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="2560" />
+    <meta property="og:image:height" content="1280" />
+    <meta
+      property="og:image:alt"
+      content="rom-weaver: Your ROM workflow. One toolkit. Patch, Convert, Compress, Identify, Cheat, Edit saves, Play. rom-weaver.com."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="rom-weaver: Online ROM Patcher &amp; ROM Toolkit" />
+    <meta
+      name="twitter:description"
+      content="Free online ROM patcher and toolkit: apply BPS, IPS, UPS, and xdelta patches, convert CHD or RVZ to ISO, and identify ROMs locally. No uploads."
+    />
+    <meta name="twitter:image" content="https://rom-weaver.com/social-preview.png" />
+    <meta
+      name="twitter:image:alt"
+      content="rom-weaver: Your ROM workflow. One toolkit. Patch, Convert, Compress, Identify, Cheat, Edit saves, Play. rom-weaver.com."
+    />
+    <script defer src="./build-info.js"></script>
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48 64x64" />
+    <link rel="icon" href="./favicon-32x32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" data-favicon />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <script>
+      // Buffer clicks that land on the prerendered shell before React's first
+      // mount attaches any handler - without this they are silently swallowed.
+      // Has to be inline: the bundle is a module, so it only runs after the HTML
+      // is parsed, while the shell is painted and clickable well before that.
+      // src/webapp/shell-click-replay.ts describes the targets before hydration
+      // and replays what it can once React's handlers are attached.
+      //
+      // File picks and drops are buffered too, and kept until the first mount:
+      // a chosen file lives on the retained <input>, and a dropped one exists
+      // only inside its drop event. Both are re-delivered by shell-click-replay.ts.
+      (function () {
+        function hasFiles(event) {
+          var types = event.dataTransfer && event.dataTransfer.types;
+          return !!types && Array.prototype.indexOf.call(types, "Files") !== -1;
+        }
+        function record(event) {
+          if (buffer.clicks.length < 4) buffer.clicks.push({ target: event.target, time: Date.now() });
+        }
+        function recordPick(event) {
+          if (buffer.replaying) return;
+          var input = event.target;
+          if (!input || input.type !== "file" || !input.files || !input.files.length) return;
+          if (buffer.selections.length < 8 || buffer.deferSelections) {
+            buffer.selections.push({ files: Array.prototype.slice.call(input.files), kind: "pick", target: input });
+          }
+          if (buffer.deferSelections) event.stopImmediatePropagation();
+        }
+        // Without a dragover handler the browser refuses the drop and then
+        // navigates to the file, so claim file drags the shell cannot take yet.
+        function allowDrop(event) {
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }
+        function recordDrop(event) {
+          if (buffer.replaying) return;
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          var files = Array.prototype.slice.call(event.dataTransfer.files);
+          if (files.length && (buffer.selections.length < 8 || buffer.deferSelections)) {
+            var items = Array.prototype.map.call(event.dataTransfer.items || [], function (item) {
+              var entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
+              var file = item.getAsFile ? item.getAsFile() : null;
+              // The handle is only available while the drop event runs, like the entry.
+              var handle =
+                entry && entry.isDirectory && typeof item.getAsFileSystemHandle === "function"
+                  ? item.getAsFileSystemHandle().catch(function () {
+                      return null;
+                    })
+                  : null;
+              return {
+                kind: item.kind,
+                getAsFileSystemHandle: handle
+                  ? function () {
+                      return handle;
+                    }
+                  : undefined,
+                webkitGetAsEntry:
+                  typeof item.webkitGetAsEntry === "function"
+                    ? function () {
+                        return entry;
+                      }
+                    : undefined,
+                getAsFile: function () {
+                  return file;
+                },
+              };
+            });
+            buffer.selections.push({
+              files: files,
+              transfer: { files: files, items: items },
+              kind: "drop",
+              target: event.target,
+            });
+          }
+          if (files.length && buffer.deferSelections) event.stopImmediatePropagation();
+        }
+        var buffer = {
+          clicks: [],
+          selections: [],
+          deferSelections: false,
+          stop: function () {
+            document.removeEventListener("click", record, true);
+          },
+          stopSelections: function () {
+            document.removeEventListener("change", recordPick, true);
+            document.removeEventListener("dragover", allowDrop, true);
+            document.removeEventListener("drop", recordDrop, true);
+          },
+        };
+        window.ROM_WEAVER_SHELL_CLICKS = buffer;
+        document.addEventListener("click", record, true);
+        document.addEventListener("change", recordPick, true);
+        document.addEventListener("dragover", allowDrop, true);
+        document.addEventListener("drop", recordDrop, true);
+      })();
+    </script>
+    <script>
+      // The parser calls this after the masthead and again after the workflow
+      // heading. The first call resolves status; the second resolves threads.
+      window.ROM_WEAVER_RESOLVE_SHELL_IDENTITY = function () {
+        // The runtime buttons in both layouts render before hydration.
+        // The resolver MUST update every runtime-dependent prerendered node.
+        // A stale "installing" state makes React discard the prerendered page.
+        const threadSlots = [...document.querySelectorAll(".panel-threads-btn")];
+        const statusSlots = [...document.querySelectorAll(".sub-status")];
+        if (statusSlots.length === 0) return;
+        if (!statusSlots.every((slot) => slot.querySelector("svg") && slot.querySelector(".sub-status-text"))) return;
+
+        const hardwareConcurrency = navigator.hardwareConcurrency;
+        const hardwareThreads =
+          typeof hardwareConcurrency === "number" && Number.isFinite(hardwareConcurrency) && hardwareConcurrency > 0
+            ? Math.floor(hardwareConcurrency)
+            : 4;
+        let threads =
+          typeof SharedArrayBuffer === "function" && window.crossOriginIsolated
+            ? Math.min(64, Math.max(4, hardwareThreads))
+            : 1;
+
+        let offlineCopyEnabled = true;
+        try {
+          const stored = JSON.parse(localStorage.getItem("rom-weaver-settings") || "null");
+          offlineCopyEnabled = stored?.common?.offlineCopyEnabled !== false;
+          document.documentElement.dataset.offlineCopyEnabled = offlineCopyEnabled;
+          const applyCompression = stored?.apply?.compression;
+          const createCompression = stored?.create?.compression;
+          // No version gate - see the theme/accent script above. The parse
+          // below rejects anything that is not a whole thread count.
+          if (applyCompression || createCompression) {
+            const configured =
+              applyCompression?.threads ??
+              applyCompression?.workerThreads ??
+              createCompression?.threads ??
+              createCompression?.workerThreads;
+            const parsed = Number.parseInt(String(configured ?? ""), 10);
+            if (Number.isFinite(parsed) && parsed >= 1)
+              threads =
+                typeof SharedArrayBuffer === "function" && window.crossOriginIsolated ? Math.min(64, parsed) : 1;
+          }
+        } catch {
+          // Fall back to the browser default; the app does the same for bad storage.
+        }
+
+        for (const slot of threadSlots) {
+          const count = slot.querySelector(".panel-threads-count");
+          const word = slot.querySelector(".panel-threads-word");
+          if (!(count && word)) continue;
+          count.textContent = String(threads);
+          word.textContent =
+            threads === 1 ? slot.dataset.threadSingular || "thread" : slot.dataset.threadPlural || "threads";
+        }
+
+        // Same glyphs and wording as RuntimeGlyph/RUNTIME_MESSAGES in shell.tsx -
+        // React hydrates against exactly what is written here.
+        // Four glyphs share Lucide's monitor; it is written once to keep the shell small.
+        const monitor =
+          '<rect width="20" height="14" x="2" y="3" rx="2"></rect><path d="M12 17v4"></path><path d="M8 21h8"></path>';
+        const checked = '<path d="m9 10 2 2 4-4"></path>' + monitor;
+        const glyphs = {
+          active: checked,
+          ready: checked,
+          disabled:
+            '<path d="M12 17v4"></path><path d="M17 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 1.184-1.826"></path><path d="m2 2 20 20"></path><path d="M8 21h8"></path><path d="M8.656 3H20a2 2 0 0 1 2 2v10a2 2 0 0 1-.293 1.042"></path>',
+          installing: '<path d="M12 13V7"></path><path d="m15 10-3 3-3-3"></path>' + monitor,
+          online:
+            '<circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path>',
+          update: '<path d="m9 10 3-3 3 3"></path><path d="M12 13V7"></path>' + monitor,
+        };
+        const wording = {
+          active: "Offline active",
+          disabled: "Offline support off",
+          online: "Offline copy disabled",
+          installing: "Installing offline copy",
+          ready: "Offline ready",
+        };
+        const shortWording = {
+          active: "Ready",
+          disabled: "Unsupported",
+          online: "Disabled",
+          installing: "Downloading",
+          ready: "Ready",
+        };
+        // Lucide class names for the same glyphs, so React finds the class it
+        // renders on the svg and does not report a hydration mismatch on it.
+        const iconClasses = {
+          active: "lucide-monitor-check",
+          ready: "lucide-monitor-check",
+          disabled: "lucide-monitor-off",
+          installing: "lucide-monitor-down",
+          online: "lucide-globe",
+          update: "lucide-monitor-up",
+        };
+        const serviceWorkerEnabled = document.documentElement.dataset.serviceWorkerEnabled === "true";
+        // The wording above is the English source. In another locale React owns
+        // the strings, so only the glyph and the state attribute are resolved
+        // early - both are locale-independent.
+        const english = (document.documentElement.lang || "en").indexOf("en") === 0;
+        const setRuntimeStatus = (state) => {
+          // The Offline app nav row wears the same live glyph as the chips.
+          for (const slot of document.querySelectorAll(".nav-runtime")) {
+            const icon = slot.querySelector("svg");
+            if (!icon) continue;
+            slot.dataset.sw = state;
+            icon.setAttribute("class", `lucide ${iconClasses[state]}`);
+            icon.innerHTML = glyphs[state];
+          }
+          for (const slot of statusSlots) {
+            slot.dataset.sw = state;
+            const icon = slot.querySelector("svg");
+            icon.setAttribute("class", `lucide ${iconClasses[state]}`);
+            icon.innerHTML = glyphs[state];
+            if (!english) continue;
+            slot.setAttribute("aria-label", wording[state]);
+            slot.setAttribute("title", wording[state]);
+            slot.querySelector(".sub-status-text").textContent = slot.closest(".title-build-row")
+              ? shortWording[state]
+              : wording[state];
+          }
+        };
+
+        // A controller means a service worker controls this page; it does not
+        // prove this navigation used the cache. Keep this readiness fallback in
+        // sync with shell.tsx and the warm-up client's persisted completion flag.
+        let warmupReady = false;
+        try {
+          warmupReady = localStorage.getItem("rom-weaver-offline-ready") === "true";
+        } catch {
+          warmupReady = false;
+        }
+        if (!(serviceWorkerEnabled && navigator.serviceWorker)) setRuntimeStatus("disabled");
+        else if (!offlineCopyEnabled) setRuntimeStatus("online");
+        else if (navigator.serviceWorker.controller && warmupReady)
+          setRuntimeStatus(typeof MessageChannel === "function" ? "active" : "ready");
+        else setRuntimeStatus("installing");
+      };
+    </script>
+    <script type="module" src="./src/webapp/main.tsx"></script>
+  </head>
+  <body>
+    <div id="webapp-root" aria-busy="true"></div>
+  </body>
+</html>

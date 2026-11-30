@@ -1,0 +1,746 @@
+import { readExtensionlessRoutePath } from "./app-route-path.mjs";
+import { SITE_NAME } from "./workflow-seo.mjs";
+
+const SITE_ORIGIN = "https://rom-weaver.com";
+
+/**
+ * A sample command's URL: the production origin followed by exactly one path
+ * segment. Longer paths and origins that merely start with the host
+ * (`rom-weaver.com.example`) are not samples. Guides and Markdown alternates
+ * both retarget these inside code blocks only.
+ */
+const SAMPLE_URL_PATTERN = new RegExp(
+  `${SITE_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/([A-Za-z0-9._-]+)(?![A-Za-z0-9._~%/-])`,
+  "g",
+);
+
+/**
+ * Practice files that live in the repository and are served by the site at the
+ * same path, so guides can link them relatively and work on GitHub and on any
+ * deployment. The build serves exactly these (scripts/vite-config/root-static-assets.mjs).
+ */
+const SITE_SAMPLE_PATHS = Object.freeze([
+  "docs/samples/compressed-disc/practice-disc.chd",
+  "docs/samples/compressed-disc/01-first.bps",
+  "docs/samples/compressed-disc/02-second.bps",
+]);
+
+/** @param {string} repositoryPath path from the repository root, without a leading slash */
+const siteSamplePath = (repositoryPath) => (SITE_SAMPLE_PATHS.includes(repositoryPath) ? `/${repositoryPath}` : null);
+
+/**
+ * @typedef {{
+ *   file: string,
+ *   audience?: "browser" | "cli",
+ *   editable?: false,
+ *   englishSlug?: string,
+ *   group?: string,
+ *   label: string,
+ *   locale?: string,
+ *   slug: string,
+ * }} DocSource
+ *
+ * A guide with a `locale` is a translation of the English guide at `englishSlug`.
+ * Translations are published, prerendered, and listed in the sitemap, search,
+ * `llms.txt`, and the MCP docs list, but stay out of the English-only shelves
+ * and reading order.
+ */
+
+/** @type {readonly DocSource[]} */
+const DOC_SOURCES = Object.freeze([
+  Object.freeze({ file: "README.md", label: "Overview", slug: "docs" }),
+  Object.freeze({ file: "faq.md", label: "FAQ", slug: "docs/faq" }),
+  Object.freeze({
+    audience: "browser",
+    file: "tutorials/first-patch.md",
+    label: "Apply your first patch (browser)",
+    slug: "docs/get-started",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "tutorials/patch-compressed-disc.md",
+    label: "Patch a compressed disc",
+    slug: "docs/patch-compressed-disc",
+  }),
+  Object.freeze({
+    audience: "cli",
+    file: "tutorials/cli-first-weave.md",
+    label: "Apply your first patch (CLI)",
+    slug: "docs/cli-get-started",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/apply-rom-patches.md",
+    label: "Apply patches (browser)",
+    slug: "docs/apply-rom-patches",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/apply-bps-patch-browser.md",
+    label: "Apply a BPS patch (browser)",
+    slug: "docs/apply-bps-patch",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/apply-ips-patch-browser.md",
+    label: "Apply an IPS patch (browser)",
+    slug: "docs/apply-ips-patch",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/apply-ups-patch-browser.md",
+    label: "Apply a UPS patch (browser)",
+    slug: "docs/apply-ups-patch",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/apply-xdelta-patch-browser.md",
+    label: "Apply an xdelta patch (browser)",
+    slug: "docs/apply-xdelta-patch",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/patch-gamecube-wii-games-browser.md",
+    label: "Patch a GameCube or Wii game (browser)",
+    slug: "docs/patch-gamecube-wii-games",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/patch-ps2-games-browser.md",
+    label: "Patch a PS2 game (browser)",
+    slug: "docs/patch-ps2-games",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/patch-3ds-roms-browser.md",
+    label: "Patch a 3DS ROM (browser)",
+    slug: "docs/patch-3ds-roms",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/use-browser-cheats.md",
+    label: "Use cheats (browser)",
+    slug: "docs/use-cheats",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/create-rom-patches.md",
+    label: "Create patches (browser)",
+    slug: "docs/create-rom-patches",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/convert-patch-format-browser.md",
+    label: "Convert patch formats (browser)",
+    slug: "docs/convert-patch-format",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/create-bundles.md",
+    label: "Create weaves (browser)",
+    slug: "docs/create-bundles",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/test-roms-in-browser.md",
+    label: "Play and test ROMs (browser)",
+    slug: "docs/play-roms",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/identify-roms-browser.md",
+    label: "Identify ROMs (browser)",
+    slug: "docs/identify-roms-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/checksum-roms-browser.md",
+    label: "Checksum files (browser)",
+    slug: "docs/checksum-roms-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/search-rom-checksums-browser.md",
+    label: "Search ROM checksums (browser)",
+    slug: "docs/search-rom-checksums",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/extract-files-browser.md",
+    label: "Extract files (browser)",
+    slug: "docs/extract-files-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/convert-roms-browser.md",
+    label: "Compress ROMs (browser)",
+    slug: "docs/convert-roms-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/convert-files-browser.md",
+    label: "Convert ROMs and disc images (browser)",
+    slug: "docs/convert-files-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/convert-rvz-to-iso-browser.md",
+    label: "Decompress RVZ to ISO (browser)",
+    slug: "docs/convert-rvz-to-iso",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/extract-chd-browser.md",
+    label: "Decompress CHD (browser)",
+    slug: "docs/extract-chd",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/convert-to-chd-browser.md",
+    label: "Compress ISO or BIN/CUE to CHD (browser)",
+    slug: "docs/convert-to-chd",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/convert-to-rvz-browser.md",
+    label: "ISO to RVZ (browser)",
+    slug: "docs/convert-to-rvz",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/convert-to-z3ds-browser.md",
+    label: "Nintendo 3DS to Z3DS (browser)",
+    slug: "docs/convert-to-z3ds",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/extract-z3ds-browser.md",
+    label: "Extract Z3DS files (browser)",
+    slug: "docs/extract-z3ds",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/trim-roms-browser.md",
+    label: "Trim ROMs (browser)",
+    slug: "docs/trim-roms-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/make-playlist-browser.md",
+    label: "Make M3U playlists (browser)",
+    slug: "docs/make-playlist-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/undo-ppf-browser.md",
+    label: "Undo PPF (browser)",
+    slug: "docs/undo-ppf-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/browser-settings.md",
+    label: "Settings and offline use",
+    slug: "docs/browser-settings",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/fix-checksum-errors.md",
+    label: "Fix checksum errors",
+    slug: "docs/fix-checksum-errors",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/edit-gen3-saves.md",
+    label: "Edit a game save (browser)",
+    slug: "docs/edit-gen3-saves",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/create-game-saves-browser.md",
+    label: "Create game saves (browser)",
+    slug: "docs/create-game-saves-browser",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/edit-pokemon-saves-browser.md",
+    label: "Edit Pokémon saves (browser)",
+    slug: "docs/pokemon-save-editor",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/edit-zelda-saves-browser.md",
+    label: "Edit Zelda saves (browser)",
+    slug: "docs/zelda-save-editor",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/edit-gba-saves-browser.md",
+    label: "Edit GBA saves (browser)",
+    slug: "docs/gba-save-editor",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/edit-mario-saves-browser.md",
+    label: "Edit Mario saves (browser)",
+    slug: "docs/mario-save-editor",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/edit-ps1-saves-browser.md",
+    label: "Edit PS1 memory card saves (browser)",
+    slug: "docs/ps1-save-editor",
+  }),
+  Object.freeze({
+    audience: "browser",
+    file: "how-to/use-mcp.md",
+    label: "Use MCP and browser agents",
+    slug: "docs/use-mcp",
+  }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/create-game-saves-cli.md",
+    label: "Create game saves (CLI)",
+    slug: "docs/create-game-saves-cli",
+  }),
+  Object.freeze({ audience: "cli", file: "how-to/install-cli.md", label: "Install the CLI", slug: "docs/install" }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/test-roms-cli.md",
+    label: "Test ROMs (CLI)",
+    slug: "docs/test-roms-cli",
+  }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/verify-downloads.md",
+    label: "Verify a download",
+    slug: "docs/verify-downloads",
+  }),
+  Object.freeze({ audience: "cli", file: "how-to/cli-apply.md", label: "Apply patches (CLI)", slug: "docs/cli-apply" }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/cli-create.md",
+    label: "Create patches (CLI)",
+    slug: "docs/cli-create",
+  }),
+  Object.freeze({ audience: "cli", file: "how-to/cli-bundles.md", label: "Weaves (CLI)", slug: "docs/cli-bundles" }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/cli-playlist.md",
+    label: "Make an M3U playlist (CLI)",
+    slug: "docs/cli-playlist",
+  }),
+  Object.freeze({ audience: "cli", file: "how-to/cli-trim.md", label: "Trim a ROM (CLI)", slug: "docs/cli-trim" }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/cli-save.md",
+    label: "Edit a game save (CLI)",
+    slug: "docs/cli-save",
+  }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/identify-and-hash-files.md",
+    label: "Identify and hash ROMs (CLI)",
+    slug: "docs/identify-and-hash-files",
+  }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/bake-cheat-codes.md",
+    label: "Bake cheat codes (CLI)",
+    slug: "docs/bake-cheat-codes",
+  }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/work-with-archives.md",
+    label: "Work with archives",
+    slug: "docs/work-with-archives",
+  }),
+  Object.freeze({
+    audience: "cli",
+    file: "how-to/fix-permission-errors.md",
+    label: "Fix permission errors",
+    slug: "docs/fix-permission-errors",
+  }),
+  Object.freeze({ file: "reference/cli.md", label: "CLI reference", slug: "docs/cli" }),
+  Object.freeze({
+    file: "reference/features.md",
+    label: "What rom-weaver supports",
+    slug: "docs/features",
+  }),
+  Object.freeze({
+    file: "reference/save-editor.md",
+    label: "Save Editor support",
+    slug: "docs/game-save-support",
+  }),
+  Object.freeze({
+    file: "reference/formats.md",
+    label: "Supported formats",
+    slug: "docs/supported-formats",
+  }),
+  Object.freeze({ file: "reference/cheat-database.md", label: "Cheat database", slug: "docs/cheat-database" }),
+  Object.freeze({ file: "reference/guided-runs.md", label: "Guided practice runs", slug: "docs/guided-runs" }),
+  Object.freeze({
+    file: "explanation/how-patching-works.md",
+    label: "How patching works",
+    slug: "docs/how-patching-works",
+  }),
+  Object.freeze({
+    file: "explanation/rom-cheats.md",
+    label: "ROM cheats",
+    slug: "docs/rom-cheats",
+  }),
+  Object.freeze({ file: "explanation/local-first.md", label: "Why files stay local", slug: "docs/local-first" }),
+  Object.freeze({ file: "explanation/patch-formats.md", label: "Patch formats", slug: "docs/patch-formats" }),
+  Object.freeze({
+    file: "explanation/compression-formats.md",
+    label: "Compression formats",
+    slug: "docs/compression-formats",
+  }),
+  Object.freeze({ file: "explanation/bundles.md", label: "What a weave is", slug: "docs/bundles" }),
+  Object.freeze({ file: "explanation/browser-and-cli.md", label: "Browser and CLI", slug: "docs/browser-and-cli" }),
+  Object.freeze({
+    file: "explanation/identify-sources.md",
+    label: "Identify data sources",
+    slug: "docs/identify-sources",
+  }),
+  Object.freeze({
+    file: "explanation/comparisons.md",
+    label: "Comparison with similar tools",
+    slug: "docs/comparisons",
+  }),
+  Object.freeze({
+    file: "explanation/release-provenance.md",
+    label: "Release provenance",
+    slug: "docs/release-provenance",
+  }),
+  Object.freeze({ file: "hosting/self-hosting.md", label: "Self-hosting", slug: "docs/self-hosting" }),
+  Object.freeze({
+    file: "hosting/webapp-integration.md",
+    label: "Webapp integration",
+    slug: "docs/webapp-integration",
+  }),
+  Object.freeze({ file: "hosting/env-vars.md", label: "Environment variables", slug: "docs/environment-variables" }),
+  Object.freeze({ file: "hosting/webapp-runtime-status.md", label: "Webapp status", slug: "docs/webapp-status" }),
+  Object.freeze({ file: "development/ARCHITECTURE.md", label: "Architecture", slug: "docs/architecture" }),
+  Object.freeze({ file: "development/development.md", label: "Development", slug: "docs/development" }),
+  Object.freeze({
+    file: "development/emulator-pbp-verification.md",
+    label: "PBP emulator verification",
+    slug: "docs/emulator-pbp-verification",
+  }),
+  Object.freeze({
+    file: "development/performance.md",
+    label: "CHD, RVZ, and archive benchmarks",
+    slug: "docs/performance",
+  }),
+  Object.freeze({
+    file: "development/save-editor.md",
+    label: "Save Editor development",
+    slug: "docs/game-save-development",
+  }),
+  Object.freeze({
+    file: "development/emulator-runtime.md",
+    label: "Native emulator runtime",
+    slug: "docs/emulator-runtime-development",
+  }),
+  Object.freeze({ file: "development/references.md", label: "References", slug: "docs/references" }),
+  Object.freeze({ file: "legal/about.md", label: "About", slug: "docs/about" }),
+  // Generated at build time and not tracked in git, so GitHub has nothing to edit.
+  Object.freeze({ editable: false, file: "wasm/notices.md", group: "Legal", label: "Notices", slug: "docs/notices" }),
+  Object.freeze({ file: "legal/privacy.md", label: "Privacy", slug: "docs/privacy" }),
+  Object.freeze({ file: "legal/support.md", label: "Support the project", slug: "docs/support" }),
+  Object.freeze({
+    audience: "browser",
+    englishSlug: "docs/extract-chd",
+    file: "pt-br/how-to/extract-chd-browser.md",
+    label: "Descompactar CHD (navegador)",
+    locale: "pt-BR",
+    slug: "docs/pt-br/extract-chd",
+  }),
+  Object.freeze({
+    audience: "browser",
+    englishSlug: "docs/convert-to-chd",
+    file: "pt-br/how-to/convert-to-chd-browser.md",
+    label: "Compactar ISO ou BIN/CUE em CHD (navegador)",
+    locale: "pt-BR",
+    slug: "docs/pt-br/convert-to-chd",
+  }),
+  Object.freeze({
+    audience: "browser",
+    englishSlug: "docs/convert-rvz-to-iso",
+    file: "pt-br/how-to/convert-rvz-to-iso-browser.md",
+    label: "Descompactar RVZ em ISO (navegador)",
+    locale: "pt-BR",
+    slug: "docs/pt-br/convert-rvz-to-iso",
+  }),
+  Object.freeze({
+    audience: "browser",
+    englishSlug: "docs/extract-chd",
+    file: "id/how-to/extract-chd-browser.md",
+    label: "Ekstrak CHD ke ISO, BIN/CUE, atau GDI",
+    locale: "id",
+    slug: "docs/id/extract-chd",
+  }),
+  Object.freeze({
+    audience: "browser",
+    englishSlug: "docs/convert-to-chd",
+    file: "id/how-to/convert-to-chd-browser.md",
+    label: "Ubah ISO atau BIN/CUE ke CHD",
+    locale: "id",
+    slug: "docs/id/convert-to-chd",
+  }),
+  Object.freeze({
+    audience: "browser",
+    englishSlug: "docs/convert-rvz-to-iso",
+    file: "id/how-to/convert-rvz-to-iso-browser.md",
+    label: "Ubah RVZ ke ISO",
+    locale: "id",
+    slug: "docs/id/convert-rvz-to-iso",
+  }),
+]);
+
+/** Guides in the default language: the ones the shelves, search, and reading order list. */
+const ENGLISH_DOC_SOURCES = Object.freeze(DOC_SOURCES.filter((source) => !source.locale));
+
+/** Each translation language's name in its own words, as the language picker shows it. */
+const DOC_LANGUAGE_NAMES = Object.freeze({ en: "English", "pt-BR": "Português (Brasil)", id: "Bahasa Indonesia" });
+
+/**
+ * Every page that is the same guide as `slug` (itself, its English original, and its
+ * translations), as `hreflang` pairs. Empty for a guide with no translation.
+ *
+ * @param {string} slug
+ * @returns {readonly { hreflang: string, slug: string }[]}
+ */
+const docLanguageAlternates = (slug) => {
+  const current = DOC_SOURCES.find((source) => source.slug === slug);
+  const englishSlug = current?.englishSlug ?? slug;
+  const translations = DOC_SOURCES.filter((source) => source.englishSlug === englishSlug);
+  if (translations.length === 0) return [];
+  return Object.freeze([
+    { hreflang: "en", slug: englishSlug },
+    ...translations.map((source) => ({ hreflang: source.locale ?? "en", slug: source.slug })),
+  ]);
+};
+
+/**
+ * Shelves come from where a page lives on disk, not from a field beside it, so
+ * the two can never disagree: moving a file between folders moves it between
+ * shelves. Only the display title is mapped here, for the folders whose name is
+ * not already the words we want to show.
+ */
+/** @type {Readonly<Record<string, string>>} */
+const DOC_GROUP_TITLES = Object.freeze({
+  "": "Start here",
+  "how-to": "How-to guides",
+});
+
+/**
+ * Title of the shelf a source file sits on, from its directory under `docs/`.
+ * An unmapped folder falls back to its own capitalized name, so adding
+ * `docs/tutorials/` yields a "Tutorials" shelf with no edit here.
+ *
+ * @param {string} file
+ */
+const docGroupTitle = (file) => {
+  const separator = file.lastIndexOf("/");
+  const folder = separator < 0 ? "" : file.slice(0, separator);
+  return DOC_GROUP_TITLES[folder] ?? `${folder.charAt(0).toUpperCase()}${folder.slice(1)}`;
+};
+
+/**
+ * Bucket routes onto their shelves, in the order the shelves first appear.
+ *
+ * @template {{ group: string }} Route
+ * @param {readonly Route[]} routes
+ * @returns {readonly { title: string, routes: readonly Route[] }[]}
+ */
+const groupDocRoutes = (routes) => {
+  /** @type {Map<string, Route[]>} */
+  const shelves = new Map();
+  for (const route of routes) {
+    const shelf = shelves.get(route.group);
+    if (shelf) shelf.push(route);
+    else shelves.set(route.group, [route]);
+  }
+  return Object.freeze(
+    [...shelves].map(([title, grouped]) => Object.freeze({ title, routes: Object.freeze(grouped) })),
+  );
+};
+
+/** @type {Readonly<Record<string, string>>} */
+const HOW_TO_NAVIGATION_GROUPS = Object.freeze({
+  "docs/apply-bps-patch": "Patching & weaves",
+  "docs/apply-ips-patch": "Patching & weaves",
+  "docs/apply-ups-patch": "Patching & weaves",
+  "docs/apply-xdelta-patch": "Patching & weaves",
+  "docs/apply-rom-patches": "Patching & weaves",
+  "docs/bake-cheat-codes": "Cheats",
+  "docs/browser-settings": "Setup & offline",
+  "docs/use-mcp": "Setup & offline",
+  "docs/checksum-roms-browser": "ROM checks",
+  "docs/cli-apply": "Patching & weaves",
+  "docs/cli-playlist": "Disc images & playlists",
+  "docs/cli-bundles": "Patching & weaves",
+  "docs/cli-create": "Patching & weaves",
+  "docs/cli-save": "Saves",
+  "docs/cli-trim": "ROM checks",
+  "docs/convert-patch-format": "Patching & weaves",
+  "docs/convert-files-browser": "Conversion & files",
+  "docs/convert-roms-browser": "Conversion & files",
+  "docs/convert-rvz-to-iso": "Disc images & playlists",
+  "docs/convert-to-chd": "Disc images & playlists",
+  "docs/convert-to-rvz": "Disc images & playlists",
+  "docs/convert-to-z3ds": "Conversion & files",
+  "docs/create-bundles": "Patching & weaves",
+  "docs/create-game-saves-browser": "Saves",
+  "docs/create-game-saves-cli": "Saves",
+  "docs/create-rom-patches": "Patching & weaves",
+  "docs/edit-gen3-saves": "Saves",
+  "docs/pokemon-save-editor": "Saves",
+  "docs/zelda-save-editor": "Saves",
+  "docs/gba-save-editor": "Saves",
+  "docs/mario-save-editor": "Saves",
+  "docs/ps1-save-editor": "Saves",
+  "docs/extract-chd": "Disc images & playlists",
+  "docs/extract-files-browser": "Conversion & files",
+  "docs/extract-z3ds": "Conversion & files",
+  "docs/make-playlist-browser": "Disc images & playlists",
+  "docs/patch-3ds-roms": "Patching & weaves",
+  "docs/patch-gamecube-wii-games": "Disc images & playlists",
+  "docs/patch-ps2-games": "Disc images & playlists",
+  "docs/fix-checksum-errors": "Troubleshooting",
+  "docs/fix-permission-errors": "Troubleshooting",
+  "docs/identify-and-hash-files": "ROM checks",
+  "docs/identify-roms-browser": "ROM checks",
+  "docs/install": "Setup & offline",
+  "docs/search-rom-checksums": "ROM checks",
+  "docs/play-roms": "ROM checks",
+  "docs/test-roms-cli": "ROM checks",
+  "docs/trim-roms-browser": "ROM checks",
+  "docs/undo-ppf-browser": "Patching & weaves",
+  "docs/use-cheats": "Cheats",
+  "docs/verify-downloads": "Setup & offline",
+  "docs/work-with-archives": "Conversion & files",
+});
+
+const DOC_NAVIGATION_GROUP_ORDER = Object.freeze([
+  "Start here",
+  "Walkthroughs",
+  "Patching & weaves",
+  "ROM checks",
+  "Conversion & files",
+  "Disc images & playlists",
+  "Saves",
+  "Cheats",
+  "Setup & offline",
+  "Troubleshooting",
+]);
+
+/**
+ * Group routes for sidebar navigation without changing their source folders.
+ *
+ * @template {{ group: string, slug: string }} Route
+ * @param {readonly Route[]} routes
+ * @returns {readonly { title: string, routes: readonly Route[] }[]}
+ */
+const groupDocNavigationRoutes = (routes) => {
+  const navigationRoutes = routes.map((route) => {
+    const group = route.group === "Tutorials" ? "Walkthroughs" : (HOW_TO_NAVIGATION_GROUPS[route.slug] ?? route.group);
+    return { ...route, group };
+  });
+  const order = new Map(DOC_NAVIGATION_GROUP_ORDER.map((title, index) => [title, index]));
+  return Object.freeze(
+    [...groupDocRoutes(navigationRoutes)].sort(
+      (left, right) =>
+        (order.get(left.title) ?? DOC_NAVIGATION_GROUP_ORDER.length) -
+        (order.get(right.title) ?? DOC_NAVIGATION_GROUP_ORDER.length),
+    ),
+  );
+};
+
+/**
+ * @param {{ description: string, slug: string, title: string }} route
+ * @param {string} [channelLabel]
+ */
+const createDocsSeoMetadata = (route, channelLabel = "") => {
+  const siteName = channelLabel ? `${SITE_NAME} ${channelLabel}` : SITE_NAME;
+  const title = `${route.title} | ${siteName}`;
+  const canonicalUrl = `${SITE_ORIGIN}/${route.slug}`;
+  /** @type {Array<[string, string, string]>} */
+  const metadata = [
+    ["name", "description", route.description],
+    ["property", "og:title", title],
+    ["property", "og:description", route.description],
+    ["property", "og:url", canonicalUrl],
+    ["name", "twitter:title", title],
+    ["name", "twitter:description", route.description],
+  ];
+  return {
+    canonicalUrl,
+    metadata,
+    title,
+  };
+};
+
+/**
+ * The published guide slug a pathname addresses, or `null` when it addresses none.
+ *
+ * @param {string | undefined} pathname
+ * @param {string} [basePath]
+ * @returns {string | null}
+ */
+const readDocsSlugFromPathname = (pathname, basePath = "/") => {
+  const slug = readExtensionlessRoutePath(pathname, basePath);
+  return DOC_SOURCES.some((source) => source.slug === slug) ? slug : null;
+};
+
+/**
+ * The pages that are not guides. Schema.org calls these WebPage rather than
+ * TechArticle, and the prerender and its verifier have to agree on which is
+ * which - so they ask here rather than each keeping a list.
+ *
+ * @param {string} slug
+ */
+const isLegalDocRoute = (slug) =>
+  slug === "docs/about" || slug === "docs/notices" || slug === "docs/privacy" || slug === "docs/support";
+
+/**
+ * A path that starts at the origin root (`/docs/faq`). `//host` is protocol-relative, so it is not one.
+ *
+ * @param {string} url
+ */
+const isRootPath = (url) => url.startsWith("/") && !url.startsWith("//");
+
+/**
+ * Rewrite every `src` and `srcset` URL on the `<img>` and `<source>` tags of rendered doc HTML.
+ * `srcset` is split into its candidates (URL and descriptor tokens), so each URL is mapped alone.
+ *
+ * @param {string} html
+ * @param {(url: string) => string} mapUrl
+ */
+const mapDocImageUrls = (html, mapUrl) =>
+  html.replace(/<(?:img|source)\b[^>]*>/gi, (tag) =>
+    tag.replace(/\b(src|srcset)=(["'])(.*?)\2/gi, (_attribute, name, quote, value) => {
+      const mapped = name.toLowerCase() === "src" ? mapUrl(value) : value.replace(/[^\s,]+/g, mapUrl);
+      return `${name}=${quote}${mapped}${quote}`;
+    }),
+  );
+
+export {
+  createDocsSeoMetadata,
+  DOC_SOURCES,
+  docGroupTitle,
+  docLanguageAlternates,
+  DOC_LANGUAGE_NAMES,
+  ENGLISH_DOC_SOURCES,
+  groupDocNavigationRoutes,
+  groupDocRoutes,
+  isLegalDocRoute,
+  isRootPath,
+  mapDocImageUrls,
+  readDocsSlugFromPathname,
+  SAMPLE_URL_PATTERN,
+  SITE_ORIGIN,
+  SITE_SAMPLE_PATHS,
+  siteSamplePath,
+};

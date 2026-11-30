@@ -1,0 +1,18 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+node_modules/
+dist/
+.vitest/
+src/wasm/*.wasm
+src/wasm/*.wasm.br
+src/wasm/*.wasm.prod.sha256
+src/wasm/*.wasm.source.sha256
+src/wasm/NOTICE
+src/wasm/WEBAPP_NOTICE
+src/wasm/notices.md
+src/wasm/third_party/
+vendor/emulatorjs/data/
+
+# Compiled from the .po files beside them by the Vite plugin in
+# scripts/compile-lingui-catalogs.mjs; the .po files are the source.
+src/presentation/localization/locales/*.ts
+build/

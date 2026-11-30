@@ -1,0 +1,221 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+import { describe, expect, it } from "vitest";
+import { createDocRoute } from "../../src/webapp/docs-content.mjs";
+import { createDocsRouteHtml, DOC_ROUTES, withDocsBase } from "../../src/webapp/docs-pages.mjs";
+import { createDocsSeoMetadata } from "../../src/webapp/docs-routing.mjs";
+
+const SHELL = [
+  "<!doctype html>",
+  "<html><head>",
+  "<title>placeholder</title>",
+  '<link rel="canonical" href="" />',
+  '<meta property="og:type" content="website" />',
+  '<meta name="description" content="" />',
+  "</head><body></body></html>",
+].join("\n");
+
+const route = (overrides: Record<string, string> = {}) => ({
+  description: "How to apply a patch.",
+  slug: "docs/faq",
+  title: "FAQ",
+  ...overrides,
+});
+
+/** Read the JSON-LD payload the way the browser's HTML parser would. */
+const readStructuredData = (html: string) => {
+  const opening = '<script type="application/ld+json">';
+  const start = html.indexOf(opening) + opening.length;
+  return JSON.parse(html.slice(start, html.indexOf("</script>", start)));
+};
+
+const findGraphEntity = (html: string, type: string) =>
+  readStructuredData(html)["@graph"].find((entry: { "@type": string }) => entry["@type"] === type);
+
+describe("createDocsRouteHtml", () => {
+  it("stamps the route's article and breadcrumb structured data into the shell", () => {
+    const html = createDocsRouteHtml(SHELL, route(), "prod", "");
+    expect(findGraphEntity(html, "TechArticle")).toMatchObject({ "@type": "TechArticle", headline: "FAQ" });
+    expect(findGraphEntity(html, "BreadcrumbList")).toEqual({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", item: "https://rom-weaver.com/", name: "rom-weaver", position: 1 },
+        { "@type": "ListItem", item: "https://rom-weaver.com/docs", name: "Documentation", position: 2 },
+        { "@type": "ListItem", item: "https://rom-weaver.com/docs/faq", name: "FAQ", position: 3 },
+      ],
+    });
+    const hubHtml = createDocsRouteHtml(SHELL, route({ slug: "docs", title: "Documentation" }), "prod", "");
+    expect(findGraphEntity(hubHtml, "BreadcrumbList").itemListElement).toHaveLength(2);
+  });
+
+  it("points the Markdown alternate at the app root through the page base", () => {
+    const html = createDocsRouteHtml(SHELL, route(), "prod", "");
+    expect(html).toContain('type="text/markdown" href="docs/faq.md"');
+  });
+
+  it("publishes the same language links on every version of a guide", () => {
+    const expected = [
+      '<link rel="alternate" hreflang="en" href="https://rom-weaver.com/docs/extract-chd" />',
+      '<link rel="alternate" hreflang="pt-BR" href="https://rom-weaver.com/docs/pt-br/extract-chd" />',
+      '<link rel="alternate" hreflang="id" href="https://rom-weaver.com/docs/id/extract-chd" />',
+      '<link rel="alternate" hreflang="x-default" href="https://rom-weaver.com/docs/extract-chd" />',
+    ];
+    for (const slug of ["docs/extract-chd", "docs/pt-br/extract-chd", "docs/id/extract-chd"]) {
+      const html = createDocsRouteHtml(SHELL, route({ slug }), "prod", "");
+      for (const link of expected) expect(html).toContain(link);
+    }
+    expect(createDocsRouteHtml(SHELL, route(), "prod", "")).not.toContain("hreflang");
+  });
+
+  it("publishes each pt-BR guide as its own page with a Portuguese title", () => {
+    const portuguese = DOC_ROUTES.filter((doc) => doc.locale === "pt-BR");
+    expect(portuguese.map((doc) => doc.slug)).toEqual([
+      "docs/pt-br/extract-chd",
+      "docs/pt-br/convert-to-chd",
+      "docs/pt-br/convert-rvz-to-iso",
+    ]);
+    expect(portuguese.map((doc) => doc.title)).toEqual([
+      "Converter CHD em ISO, BIN/CUE ou GDI online",
+      "Converter ISO ou BIN/CUE em CHD online",
+      "Converter RVZ em ISO online",
+    ]);
+  });
+
+  it("dates the page only when its last change is known", () => {
+    const dated = createDocsRouteHtml(SHELL, route(), "prod", "", "2026-10-01T12:00:00.000Z");
+    expect(findGraphEntity(dated, "TechArticle").dateModified).toBe("2026-10-01T12:00:00.000Z");
+    expect(findGraphEntity(createDocsRouteHtml(SHELL, route(), "prod", "", null), "TechArticle")).not.toHaveProperty(
+      "dateModified",
+    );
+  });
+
+  it("keeps guide text from closing the inline script", () => {
+    const title = "FAQ</script><script>alert(1)</script>";
+    const html = createDocsRouteHtml(SHELL, route({ title }), "prod", "");
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(findGraphEntity(html, "TechArticle").headline).toBe(title);
+  });
+});
+
+describe("withDocsBase", () => {
+  const baseOf = (html: string) => html.match(/<base href="([^"]*)" \/>/)?.[1] ?? null;
+
+  // Both copies resolve ./assets/ to the app root wherever the app is served, so no
+  // copy may carry a root-absolute base that would escape a sub-path deployment.
+  it.each([
+    ["docs", false, "./"],
+    ["docs", true, "../"],
+    ["docs/faq", false, "../"],
+    ["docs/faq", true, "../../"],
+  ])("resolves %s (directory index: %s) to the app root", (slug, directoryIndex, expected) => {
+    expect(baseOf(withDocsBase(SHELL, slug, directoryIndex))).toBe(expected);
+  });
+
+  it("never emits a root-absolute base for any published guide", () => {
+    for (const { slug } of DOC_ROUTES) {
+      for (const directoryIndex of [false, true]) {
+        expect(baseOf(withDocsBase(SHELL, slug, directoryIndex)) ?? "").not.toBe("/");
+      }
+    }
+  });
+
+  it("writes screenshot paths relative so the base resolves them on any deployment", () => {
+    const html = SHELL.replace(
+      "</body>",
+      '<picture><source srcset="/docs/screenshots/a.avif 1x, /docs/screenshots/a@2x.avif 2x"><img src="/docs/screenshots/a.webp"></picture><img src="//cdn.example/b.png"></body>',
+    );
+    for (const directoryIndex of [false, true]) {
+      const out = withDocsBase(html, "docs/faq", directoryIndex);
+      expect(out).toContain('srcset="docs/screenshots/a.avif 1x, docs/screenshots/a@2x.avif 2x"');
+      expect(out).toContain('<img src="docs/screenshots/a.webp">');
+      expect(out).toContain('<img src="//cdn.example/b.png">');
+    }
+  });
+
+  it("leaves the route metadata pass free of a base", () => {
+    expect(createDocsRouteHtml(SHELL, route(), "prod", "")).not.toContain("<base");
+  });
+});
+
+describe("documentation image paths", () => {
+  const render = (body: string) =>
+    createDocRoute(
+      { file: "how-to/apply-patches.md", label: "Apply patches", slug: "docs/apply-patches" },
+      `# Apply patches\n\nApply a patch to a ROM.\n\n${body}`,
+    ).html;
+
+  it("publishes relative raw HTML picture sources under the docs screenshot route", () => {
+    const html = render(
+      '<picture><source srcset="../screenshots/patch-form.webp 1x, ../screenshots/patch-form@2x.webp 2x"><img src="../screenshots/patch-form.png"></picture>',
+    );
+
+    expect(html).toContain(
+      '<source srcset="/docs/screenshots/patch-form.webp 1x, /docs/screenshots/patch-form@2x.webp 2x">',
+    );
+    expect(html).toContain('<img src="/docs/screenshots/patch-form.png">');
+  });
+
+  it("keeps Markdown image rewriting unchanged", () => {
+    expect(render("![Patch form](../screenshots/patch-form.png)")).toContain(
+      '<img src="/docs/screenshots/patch-form.png" alt="Patch form">',
+    );
+  });
+
+  it("does not rewrite external raw HTML image paths", () => {
+    const html = render(
+      '<picture><source srcset="https://example.com/patch.webp 1x"><img src="https://example.com/patch.png"></picture><script src="../screenshots/example.js"></script>',
+    );
+
+    expect(html).toContain('srcset="https://example.com/patch.webp 1x"');
+    expect(html).toContain('src="https://example.com/patch.png"');
+    expect(html).toContain('src="../screenshots/example.js"');
+  });
+});
+
+describe("documentation descriptions", () => {
+  const source = { file: "reference/example.md", label: "Example", slug: "docs/example" };
+
+  it("uses prose instead of a Markdown table for the search description", () => {
+    const result = createDocRoute(
+      source,
+      "# Example\n\n| System | Decoder |\n| --- | --- |\n| NES | Game Genie |\n\nSupported **cheat codes** for [ROMs](./roms.md).",
+    );
+    expect(result.description).toBe("Supported cheat codes for ROMs.");
+  });
+
+  it("rejects documents without a descriptive paragraph", () => {
+    expect(() =>
+      createDocRoute(source, "# Example\n\n| System | Decoder |\n| --- | --- |\n| NES | Game Genie |"),
+    ).toThrow("must start with a descriptive paragraph");
+  });
+});
+
+describe("documentation sample links", () => {
+  const source = { file: "tutorials/example.md", label: "Example", slug: "docs/example" };
+
+  it("serves repository practice files from the site at the same path", () => {
+    const { html } = createDocRoute(
+      source,
+      "# Example\n\nIntro.\n\n[disc](../samples/compressed-disc/practice-disc.chd)\n[other](../samples/compressed-disc/missing.chd)\n",
+    );
+    expect(html).toContain('href="/docs/samples/compressed-disc/practice-disc.chd"');
+    expect(html).toContain("/blob/main/docs/samples/compressed-disc/missing.chd");
+  });
+
+  it("keeps generated practice files and app routes on the current deployment", () => {
+    const { html } = createDocRoute(
+      source,
+      "# Example\n\nIntro.\n\n[zip](https://rom-weaver.com/first-weave.zip)\n[app](https://rom-weaver.com/compress-files)\n",
+    );
+    expect(html).toContain('href="/first-weave.zip"');
+    expect(html).toContain('href="/compress-files"');
+    expect(html).not.toContain("https://rom-weaver.com");
+  });
+});
+
+describe("published doc titles", () => {
+  // SEO audits flag titles over 70 characters as likely to be truncated.
+  it("keeps every production page title under 70 characters", () => {
+    const tooLong = DOC_ROUTES.map((doc) => createDocsSeoMetadata(doc).title).filter((title) => title.length >= 70);
+    expect(tooLong).toEqual([]);
+  });
+});

@@ -1,0 +1,29 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+# Pull:        docker compose pull
+# Start:       docker compose up --detach
+# Open:        http://localhost:8080
+# Custom port: PORT=3000 docker compose up --detach
+# Source build: docker compose up --build --detach
+#
+# The container serves HTTP on 8080 for an HTTPS reverse proxy. Set HTTPS_PORT
+# for standalone TLS; mount the certificate directory as described in the guide.
+# Set BASE_PATH (for example /rom-weaver/) when a proxy serves it under a subpath.
+services:
+  webapp:
+    build:
+      context: .
+      dockerfile: packages/rom-weaver-webapp/Dockerfile
+      pull: true
+    image: ghcr.io/rom-weaver/rom-weaver-webapp:latest
+    pull_policy: always
+    ports:
+      - "${HTTPS_PORT:-${PORT:-8080}}:8080"
+    environment:
+      BASE_PATH: "${BASE_PATH:-}"
+      HTTPS_CERT: "${HTTPS_CERT:-}"
+      HTTPS_KEY: "${HTTPS_KEY:-}"
+      HTTPS_PORT: "${HTTPS_PORT:-}"
+    volumes:
+      - "${HTTPS_CERT_DIR:-./certs}:/certs:ro"
+    command: ["--config-file", "/etc/sws.toml"]
+    restart: unless-stopped

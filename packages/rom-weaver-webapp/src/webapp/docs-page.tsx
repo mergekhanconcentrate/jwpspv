@@ -1,0 +1,684 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+import "./design-system/docs-route.css";
+import { ArrowUpToLine, ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { DOC_PAGE_LOADERS, DOC_ROUTES } from "virtual:rom-weaver-docs";
+import { copyToClipboard } from "../lib/clipboard.ts";
+import { createLogger } from "../lib/logging.ts";
+import { CHANNEL_BADGE } from "./build-channel.ts";
+import { RelatedStrip } from "./components/related-strip.tsx";
+import { DocsToolLinks } from "./components/docs-tool-links.tsx";
+import { DocsConvertPicker } from "./components/docs-convert-picker.tsx";
+import { useRomWeaverAssetBaseUrl } from "../public/react/settings-context.tsx";
+import {
+  createDocsSeoMetadata,
+  DOC_LANGUAGE_NAMES,
+  docLanguageAlternates,
+  groupDocRoutes,
+  readDocsSlugFromPathname,
+} from "./docs-routing.mjs";
+import { APP_BASE_PATH } from "./app-base.ts";
+import { appPathHref } from "./app-routes.ts";
+import { findSearchLiteral, findSearchToken } from "./docs-search.mjs";
+import { AUTHORED_SAMPLE_BASE, rebaseRootUrls, retargetSampleUrls } from "./docs-sample-origin.ts";
+import { DocsBar } from "./docs-bar.tsx";
+import { focusMainLanding } from "./focus-main.ts";
+import { docShelfFor, docsLabelFor, useDocsAudience, type DocsAudience } from "./docs-navigation.tsx";
+import { GITHUB_URL } from "./project-links.ts";
+import { useAppBaseUrl } from "./use-app-base-url.ts";
+import { useReadingProgress } from "./use-reading-progress.ts";
+
+import { useDocShelfState, type DocShelfState } from "./use-doc-shelf-state.ts";
+
+type DocRoute = (typeof DOC_ROUTES)[number];
+
+const logger = createLogger("docs-page");
+
+/** Translations are reached from their English guide, so shelves and reading order list only the originals. */
+const ENGLISH_DOC_ROUTES = DOC_ROUTES.filter((route) => !route.locale);
+/** Shelves are fixed at build time; the route table never changes at runtime. */
+const DOC_SHELVES = groupDocRoutes(ENGLISH_DOC_ROUTES);
+/** The landing route: an index of the guides rather than one of them. */
+const HUB_SLUG = "docs";
+const GITHUB_BASE_URL = GITHUB_URL.replace(/\/$/, "");
+
+const syncDocsSeoMetadata = (route: DocRoute) => {
+  const { canonicalUrl, metadata, title } = createDocsSeoMetadata(route, CHANNEL_BADGE);
+  document.title = title;
+  for (const [attribute, name, content] of metadata) {
+    document.querySelector<HTMLMetaElement>(`meta[${attribute}="${name}"]`)?.setAttribute("content", content);
+  }
+  document.querySelector<HTMLMetaElement>('meta[property="og:type"]')?.setAttribute("content", "article");
+  document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.setAttribute("href", canonicalUrl);
+};
+
+const findDocsRoute = (slug: string) => {
+  const route = DOC_ROUTES.find((entry) => entry.slug === slug) ?? DOC_ROUTES.at(0);
+  if (!route) throw new Error("Docs must define at least one route");
+  return route;
+};
+
+/**
+ * Each guide's HTML is its own lazy chunk (scripts/docs-virtual-module.mjs), so
+ * a docs visit downloads the page being read instead of every guide at once.
+ *
+ * The cache is read synchronously during render, mirroring the workflow-routes
+ * preload contract: a page resolved before its first render - the prerendered
+ * landing guide, or a hover-warmed neighbour - never flashes empty. Prerender
+ * and the client boot both await `preloadDocsHtml` before mounting a docs
+ * document (see prerender-entry.tsx and webapp.ts), so hydration always finds
+ * the article it is standing on.
+ */
+const docsHtmlCache = new Map<string, string>();
+const docsHtmlPending = new Map<string, Promise<void>>();
+
+const resolveDocsSlug = (slug?: string): string => {
+  if (slug) return findDocsRoute(slug).slug;
+  if (typeof window === "undefined") return HUB_SLUG;
+  return findDocsRoute(readDocsSlugFromPathname(window.location.pathname, APP_BASE_PATH) ?? HUB_SLUG).slug;
+};
+
+// The served document already carries the guide it is standing on: importing
+// that guide's HTML chunk would fetch the same article a second time, up to
+// 14 kB brotli on the largest page, on the path the route mount awaits.
+// Adopting the parsed markup instead also makes hydration a guaranteed match,
+// because the string React re-applies is the one the parser built. Guides the
+// reader navigates to still load their own chunk.
+const adoptPrerenderedDocsHtml = () => {
+  if (typeof document === "undefined") return;
+  const article = document.querySelector(".docs-article[data-markdown-source]");
+  if (!article) return;
+  const slug = resolveDocsSlug();
+  if (article.getAttribute("data-markdown-source") !== findDocsRoute(slug).source) return;
+  const fragments = article.querySelectorAll("[data-docs-markdown]");
+  docsHtmlCache.set(slug, Array.from(fragments, (fragment) => fragment.innerHTML).join(""));
+};
+
+adoptPrerenderedDocsHtml();
+
+const DocsMarkdown = ({ html }: { html: string }) => (
+  <div
+    className="docs-markdown"
+    data-docs-markdown=""
+    // Committed repository Markdown, rendered to HTML at build time by
+    // the same parser that feeds the prerendered page.
+    // biome-ignore lint/security/noDangerouslySetInnerHtml: trusted repository Markdown is the page source
+    dangerouslySetInnerHTML={{ __html: html }}
+  />
+);
+
+const preloadDocsHtml = (slug?: string): Promise<void> => {
+  const resolved = resolveDocsSlug(slug);
+  if (docsHtmlCache.has(resolved)) return Promise.resolve();
+  const pending = docsHtmlPending.get(resolved);
+  if (pending) return pending;
+  const loader = DOC_PAGE_LOADERS[resolved];
+  if (!loader) return Promise.resolve();
+  logger.trace("Docs page HTML requested", { slug: resolved });
+  const load = loader().then(
+    (module) => {
+      docsHtmlPending.delete(resolved);
+      docsHtmlCache.set(resolved, module.html);
+      logger.trace("Docs page HTML loaded", { slug: resolved });
+    },
+    (error) => {
+      // Dropped from `pending` so the next navigation to the page retries.
+      docsHtmlPending.delete(resolved);
+      logger.warn("Docs page HTML failed to load", {
+        message: error instanceof Error ? error.message : String(error || ""),
+        slug: resolved,
+      });
+      throw error;
+    },
+  );
+  docsHtmlPending.set(resolved, load);
+  return load;
+};
+
+/** Fire-and-forget warmup for link hover/focus; failures retry on navigation. */
+const warmDocsHtml = (slug: string) => {
+  void preloadDocsHtml(slug).catch(() => undefined);
+};
+
+const useDocsHtml = (slug: string, active: boolean): string | undefined => {
+  const cached = docsHtmlCache.get(slug);
+  const [, forceRender] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => {
+    if (cached !== undefined) return;
+    let live = true;
+    preloadDocsHtml(slug).then(
+      () => {
+        if (live) forceRender();
+      },
+      () => {
+        // A visible guide can recover from a stale chunk manifest by asking
+        // the server for its prerendered route, which carries current assets.
+        if (live && active && readDocsSlugFromPathname(window.location.pathname, APP_BASE_PATH) === slug) {
+          window.location.assign(window.location.href);
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [active, cached, slug]);
+  return cached;
+};
+
+/**
+ * True once the reader has changed guide at least once.
+ *
+ * The article's entrance IS the page transition, and it must not play on the
+ * first render: that article is the prerendered document, and fading it in
+ * would push the largest paint back by the length of the animation.
+ */
+const useDocsPageTurned = (slug: string) => {
+  const renderedSlug = useRef(slug);
+  const turned = useRef(false);
+  if (renderedSlug.current !== slug) {
+    renderedSlug.current = slug;
+    turned.current = true;
+  }
+  return turned.current;
+};
+
+/** One outline entry: label and the weft pick that marks the read one. */
+const OutlineLink = ({
+  current,
+  href,
+  label,
+  onNavigate,
+  read,
+}: {
+  current: boolean;
+  href: string;
+  label: string;
+  onNavigate?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+  read: boolean;
+}) => (
+  <a
+    aria-current={current ? "true" : undefined}
+    className={read ? "is-read" : undefined}
+    href={href}
+    onClick={onNavigate}
+  >
+    <span aria-hidden="true" className="warp-pick" />
+    {label}
+  </a>
+);
+
+/**
+ * The warp: the lengthwise threads a piece is woven on. A guide's section order
+ * is its own structural axis, so the rail carries the outline and marks the
+ * section being read with a weft pick crossing the warp line. The introduction
+ * counts as the first part, the same way the phone docs bar counts it.
+ */
+const SectionRail = ({
+  activeIndex,
+  initializing,
+  route,
+}: {
+  activeIndex: number;
+  initializing: boolean;
+  route: DocRoute;
+}) => {
+  const appBaseUrl = useAppBaseUrl();
+  const parts = [{ id: null, label: "Introduction" }, ...route.sections];
+  return (
+    <nav aria-label="On this page" className={initializing ? "warp-rail is-initializing" : "warp-rail"}>
+      <p className="warp-rail-title">
+        <span>{docShelfFor(route.slug)?.title ?? "On this page"}</span>
+        <span className="warp-rail-count">{`${activeIndex + 2} of ${parts.length}`}</span>
+      </p>
+      <ol className="warp-rail-list">
+        {parts.map((part, index) => (
+          <li key={part.id ?? "introduction"}>
+            <OutlineLink
+              current={index - 1 === activeIndex}
+              href={appPathHref(part.id ? `${route.slug}#${part.id}` : route.slug, appBaseUrl)}
+              label={part.label}
+              onNavigate={
+                part.id
+                  ? undefined
+                  : (event) => {
+                      // Scroll without changing the URL fragment; scrollTo honors the page scroll behavior.
+                      event.preventDefault();
+                      window.scrollTo({ top: 0 });
+                    }
+              }
+              read={index - 1 < activeIndex}
+            />
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+};
+
+/** Links to the same guide in its other languages; renders nothing for a guide with no translation. */
+const DocsLanguageLinks = ({ slug }: { slug: string }) => {
+  const appBaseUrl = useAppBaseUrl();
+  const others = docLanguageAlternates(slug).filter((alternate) => alternate.slug !== slug);
+  if (others.length === 0) return null;
+  return (
+    <nav aria-label="Languages" className="docs-crumb">
+      {others.map((alternate) => (
+        <a
+          href={appPathHref(alternate.slug, appBaseUrl)}
+          hrefLang={alternate.hreflang}
+          key={alternate.slug}
+          lang={alternate.hreflang}
+          onFocus={() => warmDocsHtml(alternate.slug)}
+          onPointerEnter={() => warmDocsHtml(alternate.slug)}
+        >
+          {DOC_LANGUAGE_NAMES[alternate.hreflang as keyof typeof DOC_LANGUAGE_NAMES] ?? alternate.hreflang}
+        </a>
+      ))}
+    </nav>
+  );
+};
+
+/** Every page and its opening sentence, grouped by audience and kept in route order. */
+const DocsIndex = ({
+  currentSlug,
+  onShelfToggle,
+  openShelves,
+}: {
+  currentSlug: string;
+  onShelfToggle: (title: string, open: boolean) => void;
+  openShelves: DocShelfState;
+}) => {
+  const appBaseUrl = useAppBaseUrl();
+  return (
+    <nav aria-label="All documentation" className="docs-index">
+      {DOC_SHELVES.map((shelf) => {
+        const routes = shelf.routes.filter((entry) => entry.slug !== currentSlug);
+        return (
+          <details
+            className="docs-index-shelf"
+            key={shelf.title}
+            onToggle={(event) => onShelfToggle(shelf.title, event.currentTarget.open)}
+            open={openShelves[shelf.title]}
+          >
+            <summary>
+              <h2 className="docs-index-title">{shelf.title}</h2>
+              <span className="docs-index-count">{`${routes.length} ${routes.length === 1 ? "page" : "pages"}`}</span>
+            </summary>
+            <ul>
+              {routes.map((entry) => (
+                <li key={entry.slug}>
+                  <a
+                    href={appPathHref(entry.slug, appBaseUrl)}
+                    onFocus={() => warmDocsHtml(entry.slug)}
+                    onPointerEnter={() => warmDocsHtml(entry.slug)}
+                  >
+                    <span className="docs-index-label">{entry.label}</span>
+                    <span className="docs-index-blurb">{entry.description}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </details>
+        );
+      })}
+    </nav>
+  );
+};
+
+const DocsFaqPreview = () => {
+  const appBaseUrl = useAppBaseUrl();
+  return (
+    <section aria-labelledby="docs-faq-title" className="docs-faq-preview">
+      <div className="docs-faq-heading">
+        <h2 id="docs-faq-title">Quick answers</h2>
+        <a href={appPathHref("docs/faq", appBaseUrl)}>Read the full FAQ</a>
+      </div>
+      <div className="docs-faq-list">
+        <div className="docs-faq-item">
+          <h3>Do my files get uploaded?</h3>
+          <p>No. The webapp reads, patches, and writes files on your device.</p>
+        </div>
+        <div className="docs-faq-item">
+          <h3>Which patch format should I use?</h3>
+          <p>Applying a patch? Use the file you were given. Creating one? BPS is a good cartridge default.</p>
+        </div>
+        <div className="docs-faq-item">
+          <h3>Why does my ROM not match?</h3>
+          <p>The region, revision, header, byte order, archive entry, or patch order differs from the author's file.</p>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+/** Reading order is route order, which is the order the shelves themselves list. */
+const docsNeighbour = (slug: string, step: -1 | 1) => {
+  const index = ENGLISH_DOC_ROUTES.findIndex((entry) => entry.slug === slug);
+  return index < 0 ? undefined : ENGLISH_DOC_ROUTES[index + step];
+};
+
+/** One end-of-guide step: the direction it goes, and the page it lands on. */
+const OnwardLink = ({
+  audience,
+  direction,
+  route,
+}: {
+  audience: DocsAudience;
+  direction: "next" | "previous";
+  route: DocRoute;
+}) => {
+  const appBaseUrl = useAppBaseUrl();
+  return (
+    <a
+      aria-label={`${direction === "next" ? "Next" : "Previous"}: ${docsLabelFor(route, audience)}`}
+      className="docs-step"
+      data-direction={direction}
+      href={appPathHref(route.slug, appBaseUrl)}
+      onClick={(event) => {
+        // Soft navigation replaces the page under this footer link; land on the new page.
+        if (!(event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey))
+          focusMainLanding();
+      }}
+      onFocus={() => warmDocsHtml(route.slug)}
+      onPointerEnter={() => warmDocsHtml(route.slug)}
+    >
+      {direction === "previous" ? <ChevronLeft aria-hidden="true" /> : null}
+      <span className="docs-step-copy">
+        <small>{direction === "next" ? "Next" : "Previous"}</small> <b>{docsLabelFor(route, audience)}</b>
+      </span>
+      {direction === "next" ? <ChevronRight aria-hidden="true" /> : null}
+    </a>
+  );
+};
+
+/**
+ * The end of the guide: the way on, the way back, and (on phones, where the
+ * sidebar is not there to glance at) the way back up.
+ *
+ * Reading order is route order, so the pair is the shelf's own sequence. A guide
+ * that closes on a hand-written onward link still keeps it - that link says why
+ * to go somewhere, and these two say where you are in the sequence.
+ */
+const ArticleEnd = ({ onSelectTab, slug }: { onSelectTab?: (id: string) => void; slug: string }) => {
+  const route = findDocsRoute(slug);
+  const [audience] = useDocsAudience(slug);
+  const previous = docsNeighbour(slug, -1);
+  const next = docsNeighbour(slug, 1);
+  return (
+    <footer className="docs-footer">
+      <nav aria-label="Guide pages" className="docs-onward">
+        {previous ? (
+          <OnwardLink audience={audience} direction="previous" route={previous} />
+        ) : (
+          <span className="docs-step-gap" />
+        )}
+        {/* Scroll without changing the URL fragment; scrollTo honors the page scroll behavior. */}
+        <button className="docs-to-top" onClick={() => window.scrollTo({ top: 0 })} type="button">
+          <ArrowUpToLine aria-hidden="true" />
+          Back to top
+        </button>
+        {next ? <OnwardLink audience={audience} direction="next" route={next} /> : <span className="docs-step-gap" />}
+      </nav>
+      {route.editable === false ? null : (
+        <a
+          className="docs-source-link"
+          href={`${GITHUB_BASE_URL}/edit/main/${route.source}`}
+          rel="noreferrer"
+          target="_blank"
+        >
+          Suggest changes on GitHub
+        </a>
+      )}
+      {onSelectTab ? <RelatedStrip entryKey={route.englishSlug ?? route.slug} onSelectTab={onSelectTab} /> : null}
+    </footer>
+  );
+};
+
+const readDocsHighlight = (routeSlug?: string) => {
+  if (typeof window === "undefined") return { query: "", sectionId: null };
+  const url = new URL(window.location.href);
+  if (routeSlug && !url.pathname.replace(/\/$/, "").endsWith(`/${routeSlug}`)) {
+    return { query: "", sectionId: null };
+  }
+  return {
+    query: url.searchParams.get("highlight") ?? "",
+    sectionId: url.hash ? decodeURIComponent(url.hash.slice(1)) : null,
+  };
+};
+
+const clearDocsHighlightParam = () => {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("highlight")) return;
+  url.searchParams.delete("highlight");
+  window.history.replaceState(window.history.state, "", url);
+};
+
+const setDocsCopyState = (button: HTMLButtonElement, state: "copied" | "failed" | null) => {
+  if (state) button.dataset.copyState = state;
+  else delete button.dataset.copyState;
+  const label = button.querySelector<HTMLElement>("[data-docs-copy-label]");
+  if (label) label.textContent = state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "";
+  button.title = state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy code";
+  button.setAttribute("aria-label", state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy code");
+};
+
+const highlightDocsTerm = (article: HTMLElement, query: string, sectionId: string | null) => {
+  for (const mark of article.querySelectorAll("mark.docs-search-highlight")) {
+    mark.replaceWith(document.createTextNode(mark.textContent ?? ""));
+  }
+  const heading = sectionId ? document.getElementById(sectionId) : null;
+  const nextHeading = heading
+    ? [...article.querySelectorAll("h2")].find(
+        (candidate) => heading.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+    : null;
+  const textNodes: Text[] = [];
+  const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const textNode = node as Text;
+    const parent = textNode.parentElement;
+    const afterHeading =
+      !heading ||
+      (parent &&
+        (heading === parent || Boolean(heading.compareDocumentPosition(parent) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    const beforeNextHeading =
+      !nextHeading ||
+      (parent &&
+        (nextHeading === parent ||
+          Boolean(nextHeading.compareDocumentPosition(parent) & Node.DOCUMENT_POSITION_PRECEDING)));
+    if (parent && afterHeading && beforeNextHeading) textNodes.push(textNode);
+    node = walker.nextNode();
+  }
+  // An exact flag or phrase anywhere in the section beats an earlier fuzzy word.
+  const literal = textNodes.find((textNode) => findSearchLiteral(textNode.nodeValue ?? "", query));
+  for (const textNode of literal ? [literal] : textNodes) {
+    const match = findSearchToken(textNode.nodeValue ?? "", query);
+    if (!match) continue;
+    const mark = document.createElement("mark");
+    mark.className = "docs-search-highlight";
+    const range = document.createRange();
+    range.setStart(textNode, match.index);
+    range.setEnd(textNode, match.index + match.text.length);
+    range.surroundContents(mark);
+    return mark;
+  }
+  return null;
+};
+
+const DocsPage = ({
+  active,
+  onConvertFiles,
+  onSelectTab,
+  slug,
+}: {
+  active: boolean;
+  onConvertFiles?: (files: File[]) => Promise<void>;
+  onSelectTab?: (id: string) => void;
+  slug: string;
+}) => {
+  const targetRoute = findDocsRoute(slug);
+  const targetHtml = useDocsHtml(targetRoute.slug, active);
+  // The reader stays on the guide they can see: a navigation to a page whose
+  // HTML chunk is still downloading keeps the current article (and its rails,
+  // outline, and metadata) until the new one is ready to paint whole.
+  const lastReadyRoute = useRef(targetRoute);
+  if (targetHtml !== undefined) lastReadyRoute.current = targetRoute;
+  const route = targetHtml === undefined ? lastReadyRoute.current : targetRoute;
+  const routeHtml = docsHtmlCache.get(route.slug) ?? "";
+  const hub = route.slug === HUB_SLUG;
+  // One subscription for the page: the desktop rail and the phone docs bar
+  // use the same active section.
+  const { activeIndex, initializing } = useReadingProgress(route.sections, active);
+  const pageTurned = useDocsPageTurned(route.slug);
+  const { onShelfToggle, openShelves } = useDocShelfState(DOC_SHELVES);
+  const assetBaseUrl = useRomWeaverAssetBaseUrl();
+  const appBaseUrl = useAppBaseUrl();
+  const initialHighlight = readDocsHighlight();
+  const [highlightQuery, setHighlightQuery] = useState(initialHighlight.query);
+  const [highlightSection, setHighlightSection] = useState<string | null>(initialHighlight.sectionId);
+  // Starts on the base the guides are authored against, which is what the
+  // served document was rendered with, so hydration has nothing to reconcile.
+  // The deployment's own base applies after mount, and only re-renders the
+  // guides where the two differ.
+  const [sampleBase, setSampleBase] = useState(AUTHORED_SAMPLE_BASE);
+  const html = useMemo(
+    () => rebaseRootUrls(retargetSampleUrls(routeHtml, sampleBase), appBaseUrl),
+    [appBaseUrl, routeHtml, sampleBase],
+  );
+  useEffect(() => {
+    if (!(active && html)) return undefined;
+    const article = document.querySelector<HTMLElement>(".docs-article");
+    if (!article) return undefined;
+    const timers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+    const buttons = [...article.querySelectorAll<HTMLElement>("[data-docs-copy-container]")].map((container) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "docs-copy-button";
+      button.dataset.docsCopy = "";
+      button.title = "Copy code";
+      button.setAttribute("aria-label", "Copy code");
+      button.innerHTML =
+        '<svg aria-hidden="true" class="docs-copy-icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg><svg aria-hidden="true" class="docs-copy-check" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24"><path d="m20 6-11 11-5-5"></path></svg><span class="sr-only" data-docs-copy-label aria-live="polite"></span>';
+      container.prepend(button);
+      return button;
+    });
+    const scheduleReset = (button: HTMLButtonElement, delay: number) => {
+      const previous = timers.get(button);
+      if (previous) clearTimeout(previous);
+      const timer = setTimeout(() => {
+        timers.delete(button);
+        setDocsCopyState(button, null);
+      }, delay);
+      timers.set(button, timer);
+    };
+    const handlers = buttons.map((button) => {
+      const handleClick = () => {
+        const value = button.closest(".docs-code-block")?.querySelector("code")?.textContent ?? "";
+        if (!value) return;
+        copyToClipboard(value).then(
+          () => {
+            setDocsCopyState(button, "copied");
+            scheduleReset(button, 1100);
+          },
+          (error) => {
+            logger.trace("Documentation code copy failed", { message: String(error) });
+            setDocsCopyState(button, "failed");
+            scheduleReset(button, 1600);
+          },
+        );
+      };
+      button.addEventListener("click", handleClick);
+      return () => button.removeEventListener("click", handleClick);
+    });
+    return () => {
+      for (const cleanup of handlers) cleanup();
+      for (const timer of timers.values()) clearTimeout(timer);
+      for (const button of buttons) button.remove();
+    };
+  }, [active, html]);
+  useEffect(() => {
+    if (!active) return;
+    syncDocsSeoMetadata(route);
+  }, [active, route]);
+  useEffect(() => setSampleBase(assetBaseUrl || AUTHORED_SAMPLE_BASE), [assetBaseUrl]);
+  const highlight = readDocsHighlight(route.slug);
+  useEffect(() => {
+    if (!active) return;
+    setHighlightQuery(highlight.query);
+    setHighlightSection(highlight.sectionId);
+  }, [active, highlight.query, highlight.sectionId]);
+  useEffect(() => {
+    if (!(active && highlightQuery && html)) return;
+    const article = document.querySelector<HTMLElement>(".docs-article");
+    if (!article) return;
+    const mark = highlightDocsTerm(article, highlightQuery, highlightSection);
+    const frame = window.requestAnimationFrame(() => {
+      (mark ?? (highlightSection ? document.getElementById(highlightSection) : null))?.scrollIntoView({
+        block: "center",
+      });
+      clearDocsHighlightParam();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, highlightQuery, highlightSection, html]);
+  useEffect(() => {
+    if (!(active && html && window.location.hash)) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(decodeURIComponent(window.location.hash.slice(1)))?.scrollIntoView({ block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, html]);
+  return (
+    <div className="docs-workbench" id="main">
+      {/* Keyed on the route so moving to another guide closes its overlays,
+          rather than leaving them open over a guide they no longer describe. */}
+      {active ? <DocsBar activeIndex={activeIndex} key={route.slug} route={route} /> : null}
+      <div className={route.sections.length > 0 ? "docs-layout" : "docs-layout docs-layout-full"}>
+        {route.sections.length > 0 ? (
+          <div className="docs-rails">
+            <SectionRail activeIndex={activeIndex} initializing={initializing} route={route} />
+          </div>
+        ) : null}
+        <section className="docs-panel">
+          {hub ? null : (
+            <nav aria-label="Breadcrumb" className="docs-crumb">
+              <a href={appPathHref(HUB_SLUG, appBaseUrl)}>Docs</a>
+              <span aria-hidden="true">/</span>
+              <span>{docShelfFor(route.slug)?.title}</span>
+            </nav>
+          )}
+          <DocsLanguageLinks slug={route.slug} />
+          {/* Keyed on the route so a guide switch remounts the article and
+              replays its entrance - that animation IS the page transition. */}
+          <article
+            className="docs-article"
+            key={route.slug}
+            lang={route.locale}
+            data-markdown-source={route.source}
+            data-page-turn={pageTurned ? "true" : undefined}
+          >
+            {/* The compiled Markdown renderer emits one h1. Keep its inline
+                markup while placing crawlable tool links directly below it. */}
+            {html.includes("</h1>") ? (
+              <>
+                <DocsMarkdown html={html.slice(0, html.indexOf("</h1>") + 5)} />
+                <DocsConvertPicker onFiles={onConvertFiles} slug={route.slug} />
+                <DocsConvertPicker onFiles={onConvertFiles} slug={route.slug} />
+                <DocsToolLinks slug={route.englishSlug ?? route.slug} />
+                <DocsMarkdown html={html.slice(html.indexOf("</h1>") + 5)} />
+              </>
+            ) : (
+              <DocsMarkdown html={html} />
+            )}
+          </article>
+          {hub ? <DocsFaqPreview /> : null}
+          {hub ? <DocsIndex currentSlug={route.slug} onShelfToggle={onShelfToggle} openShelves={openShelves} /> : null}
+          <ArticleEnd onSelectTab={onSelectTab} slug={route.slug} />
+        </section>
+      </div>
+    </div>
+  );
+};
+
+export { DocsPage, preloadDocsHtml };

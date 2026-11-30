@@ -1,0 +1,47 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+import { describe, expect, it } from "vitest";
+import { checkGameName, gameNameFromTitle } from "../../src/storage/browser/playlist-game-name.ts";
+
+// The longest file a rename makes is `<game> (Disc 99) (Track 99).bin`.
+const LONGEST_GAME_NAME_BYTES = 255 - " (Disc 99) (Track 99).bin".length;
+
+describe("checkGameName", () => {
+  it("allows a name whose longest renamed file name is 255 bytes", () => {
+    expect(checkGameName("a".repeat(LONGEST_GAME_NAME_BYTES))).toBeNull();
+    expect(checkGameName("a".repeat(LONGEST_GAME_NAME_BYTES + 1))).toBe("length");
+  });
+
+  it("counts UTF-8 bytes, not characters", () => {
+    const characters = Math.floor(LONGEST_GAME_NAME_BYTES / 3);
+    expect(checkGameName("\u4e2d".repeat(characters))).toBeNull();
+    expect(checkGameName("\u4e2d".repeat(characters + 1))).toBe("length");
+    expect(checkGameName("\u4e2d".repeat(100))).toBe("length");
+  });
+
+  it("refuses reserved characters, Windows device names, and a trailing dot", () => {
+    expect(checkGameName("A/B")).toBe("characters");
+    expect(checkGameName("CON")).toBe("windows");
+    expect(checkGameName("Game.")).toBe("dot");
+    expect(checkGameName("  ")).toBeNull();
+  });
+
+  it("accepts a trailing space, which the name loses when trimmed", () => {
+    expect(checkGameName("Final ")).toBeNull();
+  });
+});
+
+describe("gameNameFromTitle", () => {
+  it.each([
+    ["Final Fantasy VII (USA) (Disc 1)", "Final Fantasy VII (USA)"],
+    ["Final Fantasy VII (USA) (Disc 3 of 3)", "Final Fantasy VII (USA)"],
+    ["Final Fantasy VII (USA) (Disc 2) (Rev 1)", "Final Fantasy VII (USA) (Rev 1)"],
+    ["Crash Bandicoot (Europe)", "Crash Bandicoot (Europe)"],
+  ])("names the game of %s", (title, name) => {
+    expect(gameNameFromTitle(title)).toBe(name);
+  });
+
+  it("gives no name when the title cannot name a file", () => {
+    expect(gameNameFromTitle("Game: The Sequel (Disc 1)")).toBe("");
+    expect(gameNameFromTitle("(Disc 1)")).toBe("");
+  });
+});

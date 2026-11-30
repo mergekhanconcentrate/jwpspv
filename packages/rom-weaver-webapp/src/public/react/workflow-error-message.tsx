@@ -1,0 +1,96 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+import { STORAGE_FULL_MESSAGE_REGEX } from "../../lib/errors.ts";
+import { getDisplayedErrorCode } from "../../presentation/errors.ts";
+import { resolveAssetUrl } from "./asset-url.ts";
+import { useRomWeaverAssetBaseUrl, useUiLocalizer } from "./settings-context.tsx";
+import { StorageFullRecovery } from "./storage-full-recovery.tsx";
+
+/** Recovery steps for errors readers paste into Find, in the browser app guide. */
+const FIX_GUIDE_SECTIONS = {
+  archive: "docs/browser-settings#this-archive-is-damaged-or-unsupported",
+  memory: "docs/browser-settings#there-wasnt-enough-memory-to-finish-this",
+  storage: "docs/browser-settings#browser-storage-is-full",
+} as const;
+
+const FixGuideLink = ({ section }: { section: keyof typeof FIX_GUIDE_SECTIONS }) => {
+  const localizer = useUiLocalizer();
+  const assetBaseUrl = useRomWeaverAssetBaseUrl();
+  return (
+    <a href={resolveAssetUrl(assetBaseUrl, FIX_GUIDE_SECTIONS[section])} target="_blank" rel="noreferrer">
+      {localizer.message("ui.errorRecovery.fixGuide")}
+    </a>
+  );
+};
+
+/**
+ * Display coded workflow errors with recovery guidance. The workflow code comes from `code`, else from the
+ * `CODE: ` prefix `formatCodedErrorForDisplay` writes; engine failures carry theirs from the Rust error code.
+ * A message without either falls back to its text for storage-full recovery only.
+ */
+const WorkflowErrorMessage = ({
+  code: codeProp,
+  message,
+  onRetry,
+}: {
+  code?: string;
+  message: string;
+  onRetry?: () => void;
+}) => {
+  const localizer = useUiLocalizer();
+  const assetBaseUrl = useRomWeaverAssetBaseUrl();
+  const code = getDisplayedErrorCode(message, codeProp);
+  const archiveDepth = code === "ARCHIVE_DEPTH_EXCEEDED";
+  const memory = code === "OUT_OF_MEMORY";
+  const storageFull = code ? code === "STORAGE_FULL" : STORAGE_FULL_MESSAGE_REGEX.test(message);
+  if (code === "ARCHIVE_READ_FAILED") {
+    return (
+      <>
+        {localizer.message("ui.errorRecovery.archiveRead")} <FixGuideLink section="archive" />
+        <details>
+          <summary>{localizer.message("ui.errorRecovery.details")}</summary>
+          {message}
+        </details>
+      </>
+    );
+  }
+  const recovery = memory
+    ? "memory"
+    : archiveDepth
+      ? "archiveDepth"
+      : code === "SELECTION_NOT_FOUND" || code === "NO_SELECTABLE_CANDIDATE"
+        ? "selection"
+        : null;
+  return (
+    <>
+      {message}
+      <StorageFullRecovery code={code} message={message} onRetry={onRetry} />
+      {storageFull ? (
+        <>
+          <br />
+          <FixGuideLink section="storage" />
+        </>
+      ) : null}
+      {recovery ? (
+        <>
+          <br />
+          {localizer.message(`ui.errorRecovery.${recovery}`)}{" "}
+          <a
+            href={resolveAssetUrl(assetBaseUrl, memory ? "docs/cli-get-started" : "docs/extract-files-browser")}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {localizer.message(memory ? "ui.errorRecovery.cliGuide" : "ui.errorRecovery.archiveGuide")}
+          </a>
+          {memory ? (
+            <>
+              {" "}
+              <FixGuideLink section="memory" />
+            </>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+};
+
+export { WorkflowErrorMessage };

@@ -1,0 +1,375 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+import { Download, RefreshCw, Trash2, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Localizer } from "../../presentation/localization/index.ts";
+import { useUiLocalizer } from "../../public/react/settings-context.tsx";
+import { formatByteSize } from "../../presentation/workflow-presentation.ts";
+import { triggerBrowserDownload } from "../../platform/browser/browser-download.ts";
+import { DropdownSelect } from "../../public/react/components/ds/dropdown-select.tsx";
+import {
+  createEmulatorSaveExport,
+  deleteEmulatorSave,
+  importEmulatorSave,
+  importEmulatorSavePart,
+  listEmulatorSaves,
+  parseEmulatorSaveFile,
+  readEmulatorSave,
+  type EmulatorSaveRecord,
+} from "../../storage/browser/emulator-saves.ts";
+import {
+  compressEmulatorSaveExport,
+  exportAllEmulatorSaves,
+  extractEmulatorSaveExport,
+} from "../../storage/browser/emulator-save-export.ts";
+
+const formatSaveSize = (value: Uint8Array | undefined, localizer: Localizer) =>
+  value ? formatByteSize(value.byteLength) : localizer.message("ui.saves.emulator.none");
+
+type ReadyEmulatorSaveExport = {
+  blob: Blob;
+  fileName: string;
+  gameId: string;
+};
+
+/** Save backups dropped elsewhere on the page; `id` tells two drops of the same files apart. */
+type EmulatorSaveImportRequest = {
+  files: File[];
+  id: number;
+};
+
+type ImportKind = "combined" | "sram" | "state";
+
+type PendingImport = {
+  file: File;
+  kind: ImportKind;
+};
+
+const isZipFile = (file: File) => /\.zip$/i.test(file.name) || file.type === "application/zip";
+
+const readSaveBackup = async (file: File) => (isZipFile(file) ? extractEmulatorSaveExport(file) : file);
+
+const importSaveBackup = async (file: File) => importEmulatorSave(await readSaveBackup(file));
+
+/** The stored save an import would overwrite, so the form can say what is lost before it happens. */
+const findReplacedSave = async ({ file, kind }: PendingImport, sha1: string) => {
+  if (kind === "combined") return readEmulatorSave((await parseEmulatorSaveFile(await readSaveBackup(file))).gameId);
+  const gameId = sha1.trim().toLowerCase();
+  if (!/^[a-f0-9]{40}$/.test(gameId)) return undefined;
+  const existing = await readEmulatorSave(gameId);
+  return existing?.[kind] ? existing : undefined;
+};
+
+const EmulatorSavesPanel = ({
+  active = true,
+  importRequest = null,
+  onImportStarted,
+}: {
+  active?: boolean;
+  importRequest?: EmulatorSaveImportRequest | null;
+  /** Called once the request is taken, so a remounted panel does not import it again. */
+  onImportStarted?: () => void;
+}) => {
+  const localizer = useUiLocalizer();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const handledImportIdRef = useRef<number | null>(null);
+  const importingRef = useRef(false);
+  const [importing, setImporting] = useState(false);
+  const [saves, setSaves] = useState<EmulatorSaveRecord[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [exportingId, setExportingId] = useState<string | null>(null);
+  const [readyExport, setReadyExport] = useState<ReadyEmulatorSaveExport | null>(null);
+  const [allExport, setAllExport] = useState<{ blob: Blob; fileName: string } | null>(null);
+  // Dropped backups queue here so each one waits for its own Import click.
+  const [pendingImports, setPendingImports] = useState<PendingImport[]>([]);
+  const pendingImport = pendingImports[0];
+  const [importSha1, setImportSha1] = useState("");
+  const [replacedSave, setReplacedSave] = useState<EmulatorSaveRecord>();
+  const refresh = useCallback(async () => {
+    setAllExport(null);
+    setLoading(true);
+    setError("");
+    try {
+      setSaves(await listEmulatorSaves());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (active) void refresh();
+  }, [active, refresh]);
+  useEffect(() => {
+    if (!importRequest || handledImportIdRef.current === importRequest.id) return;
+    handledImportIdRef.current = importRequest.id;
+    onImportStarted?.();
+    const dropped = importRequest.files.map((file): PendingImport => ({ file, kind: "combined" }));
+    setPendingImports((current) => [...current, ...dropped]);
+  }, [importRequest, onImportStarted]);
+  useEffect(() => {
+    setReplacedSave(undefined);
+    if (!pendingImport) return;
+    let current = true;
+    // A file that cannot be read shows its error on Import, so the lookup stays quiet here.
+    void findReplacedSave(pendingImport, importSha1)
+      .then((existing) => {
+        if (current) setReplacedSave(existing);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [pendingImport, importSha1]);
+
+  const reportActionError = (reason: unknown) => {
+    setError(reason instanceof Error ? reason.message : String(reason));
+  };
+
+  const exportSave = async (save: EmulatorSaveRecord) => {
+    setExportingId(save.gameId);
+    setError("");
+    const cached = readyExport?.gameId === save.gameId ? readyExport : undefined;
+    try {
+      const exported = cached || (await compressEmulatorSaveExport(createEmulatorSaveExport(save)));
+      try {
+        await triggerBrowserDownload(exported.blob, exported.fileName, { interactive: true });
+        setReadyExport(null);
+      } catch (reason) {
+        setReadyExport({ ...exported, gameId: save.gameId });
+        throw reason;
+      }
+    } catch (reason) {
+      reportActionError(reason);
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const beginImport = () => {
+    inputRef.current?.click();
+  };
+
+  const exportAll = async () => {
+    setExportingId("all");
+    setError("");
+    try {
+      const exported = allExport || (await exportAllEmulatorSaves());
+      setAllExport(exported);
+      await triggerBrowserDownload(exported.blob, exported.fileName, { interactive: true });
+      setAllExport(null);
+    } catch (reason) {
+      reportActionError(reason);
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const importSelectedFile = (file: File) => {
+    if (importingRef.current) return;
+    let kind: ImportKind = "sram";
+    if (/\.(json|zip)$/i.test(file.name) || file.type === "application/zip") kind = "combined";
+    else if (/\.(state|ss\d*|savestate)$/i.test(file.name)) kind = "state";
+    setImportSha1("");
+    setPendingImports([{ file, kind }]);
+  };
+
+  const finishPendingImport = (completed: PendingImport) => {
+    setPendingImports((current) => (current[0] === completed ? current.slice(1) : current));
+    setImportSha1("");
+  };
+
+  const submitImport = async () => {
+    if (!pendingImport || importingRef.current) return;
+    importingRef.current = true;
+    setImporting(true);
+    setError("");
+    try {
+      if (pendingImport.kind === "combined") {
+        await importSaveBackup(pendingImport.file);
+      } else {
+        await importEmulatorSavePart({ data: pendingImport.file, part: pendingImport.kind, sha1: importSha1 });
+      }
+      finishPendingImport(pendingImport);
+      await refresh();
+    } catch (reason) {
+      reportActionError(reason);
+    } finally {
+      importingRef.current = false;
+      setImporting(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="emulator-saves-title" className="emulator-saves-panel">
+      <div className="emulator-saves-heading">
+        <div>
+          <h3 className="dlg-section-title" id="emulator-saves-title">
+            {localizer.message("ui.saves.emulator.title")}
+          </h3>
+          <p>{localizer.message("ui.saves.emulator.description")}</p>
+        </div>
+        <div className="emulator-saves-actions">
+          <button
+            className="btn slim ghost"
+            disabled={!saves.length || exportingId !== null || importing}
+            onClick={() => void exportAll()}
+            type="button"
+          >
+            <Download aria-hidden="true" /> {localizer.message("ui.saves.emulator.exportAll")}
+          </button>
+          <button
+            aria-label={localizer.message("ui.saves.emulator.refresh")}
+            className="btn slim ghost emulator-saves-refresh"
+            onClick={() => void refresh()}
+            type="button"
+          >
+            <RefreshCw aria-hidden="true" className={loading ? "spin" : undefined} />
+          </button>
+          <button className="btn slim ghost" disabled={importing} onClick={beginImport} type="button">
+            <Upload aria-hidden="true" /> {localizer.message("ui.saves.emulator.importSave")}
+          </button>
+          <input
+            accept="application/json,application/zip,.json,.zip,*/*"
+            hidden
+            disabled={importing}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) importSelectedFile(file);
+            }}
+            ref={inputRef}
+            type="file"
+          />
+        </div>
+      </div>
+      {error ? (
+        <p className="emulator-saves-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {pendingImport ? (
+        <form
+          aria-busy={importing}
+          className="emulator-save-import-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitImport();
+          }}
+        >
+          <div>
+            <strong>{localizer.message("ui.saves.emulator.importFile", { name: pendingImport.file.name })}</strong>
+            <span>{localizer.message("ui.saves.emulator.importHint")}</span>
+          </div>
+          <label htmlFor="emulator-save-import-kind">{localizer.message("ui.saves.emulator.fileType")}</label>
+          <DropdownSelect
+            className="select"
+            id="emulator-save-import-kind"
+            disabled={importing}
+            onChange={(event) => {
+              // Read the value during dispatch because currentTarget is cleared before a deferred state updater runs.
+              if (importingRef.current) return;
+              const kind = event.currentTarget.value as ImportKind;
+              setPendingImports(([first, ...rest]) => (first ? [{ ...first, kind }, ...rest] : rest));
+            }}
+            value={pendingImport.kind}
+          >
+            <option value="combined">{localizer.message("ui.saves.emulator.kindCombined")}</option>
+            <option value="sram">SRAM</option>
+            <option value="state">{localizer.message("ui.saves.emulator.kindState")}</option>
+          </DropdownSelect>
+          {pendingImport.kind === "combined" ? null : (
+            <>
+              <label htmlFor="emulator-save-import-sha1">{localizer.message("ui.saves.emulator.romSha1")}</label>
+              <input
+                autoComplete="off"
+                className="input mono"
+                id="emulator-save-import-sha1"
+                disabled={importing}
+                onChange={(event) => setImportSha1(event.currentTarget.value)}
+                spellCheck="false"
+                value={importSha1}
+              />
+            </>
+          )}
+          {replacedSave ? (
+            <p className="emulator-saves-error">
+              {localizer.message("ui.saves.emulator.importReplaces", {
+                date: new Date(replacedSave.updatedAt).toLocaleString(localizer.locale),
+                label: replacedSave.label,
+              })}
+            </p>
+          ) : null}
+          <div className="emulator-save-import-actions">
+            <button
+              className="btn slim primary"
+              disabled={importing || (pendingImport.kind !== "combined" && !importSha1.trim())}
+              type="submit"
+            >
+              {localizer.message("ui.saves.emulator.import")}
+            </button>
+            <button
+              className="btn slim ghost"
+              disabled={importing}
+              onClick={() => {
+                if (!importingRef.current) finishPendingImport(pendingImport);
+              }}
+              type="button"
+            >
+              {localizer.message("ui.common.cancel")}
+            </button>
+          </div>
+        </form>
+      ) : null}
+      {loading || saves.length ? null : (
+        <div className="emulator-saves-empty">
+          <strong>{localizer.message("ui.saves.emulator.emptyTitle")}</strong>
+          <span>{localizer.message("ui.saves.emulator.emptyBody")}</span>
+        </div>
+      )}
+      {saves.length ? (
+        <ul className="emulator-saves-list">
+          {saves.map((save) => (
+            <li className="emulator-save-row" key={save.gameId}>
+              <div className="emulator-save-info">
+                <strong>{save.label}</strong>
+                <span className="emulator-save-sha">
+                  {localizer.message("ui.saves.emulator.fingerprint", { sha1: save.gameId })}
+                </span>
+                <span className="emulator-save-sizes">
+                  {localizer.message("ui.saves.emulator.sizes", {
+                    sram: formatSaveSize(save.sram, localizer),
+                    state: formatSaveSize(save.state, localizer),
+                  })}
+                </span>
+              </div>
+              <div className="emulator-save-actions">
+                <button
+                  aria-busy={exportingId === save.gameId}
+                  className="btn slim ghost"
+                  disabled={exportingId !== null}
+                  onClick={() => void exportSave(save)}
+                  type="button"
+                >
+                  <Download aria-hidden="true" />{" "}
+                  {readyExport?.gameId === save.gameId
+                    ? localizer.message("ui.common.download")
+                    : localizer.message("ui.saves.emulator.export")}
+                </button>
+                <button
+                  className="btn slim ghost"
+                  onClick={() => void deleteEmulatorSave(save.gameId).then(refresh).catch(reportActionError)}
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" /> {localizer.message("ui.saves.emulator.delete")}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+};
+
+export { EmulatorSavesPanel, type EmulatorSaveImportRequest };

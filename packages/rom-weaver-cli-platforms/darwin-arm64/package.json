@@ -1,0 +1,43 @@
+{
+  "name": "@rom-weaver/darwin-arm64",
+  "version": "0.28.0",
+  "description": "macOS arm64 binary for rom-weaver",
+  "keywords": [
+    "chd",
+    "patch",
+    "rom",
+    "rvz",
+    "z3ds"
+  ],
+  "license": "AGPL-3.0-or-later",
+  "author": "Brandon Casey",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rom-weaver/rom-weaver.git",
+    "directory": "packages/rom-weaver-cli-platforms/darwin-arm64"
+  },
+  "funding": [
+    "https://github.com/sponsors/brandonocasey",
+    "https://ko-fi.com/brandonocasey"
+  ],
+  "bin": {
+    "rom-weaver": "bin/rom-weaver"
+  },
+  "files": [
+    "bin/rom-weaver",
+    "LICENSE",
+    "share/rom-weaver/identify/v1/**",
+    "CLI_NOTICE",
+    "third_party/licenses/**"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

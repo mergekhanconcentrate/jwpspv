@@ -1,0 +1,262 @@
+/* 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh */
+/* ── base ── */
+.rw-app *,
+.rw-app *::before,
+.rw-app *::after,
+.dlg *,
+.dlg *::before,
+.dlg *::after {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+/* The prerendered boot shell must stay settled through hydration. Releasing
+   aria-busy and starting panel-in in separate steps lets standalone WebKit
+   paint a visible upward jump. Every route prerenders its own document, so
+   the shell covers whichever workflow panel it shows; hydration then marks
+   that panel with data-shell-panel so it stays settled afterwards. Apply
+   stays settled after any prerendered landing, as before; other tab switches
+   still play panel-in. */
+#webapp-root[aria-busy="true"]:not([data-shell-absent])
+  .panel.workflow:not(#panel-docs, #panel-whats-new)
+  .workflow-body,
+#webapp-root[data-shell-settled="true"] #panel-patcher .workflow-body,
+#webapp-root[data-shell-settled="true"] .panel.workflow[data-shell-panel] .workflow-body {
+  animation: none !important;
+}
+/* Apply's prerendered empty bench must not inherit the mobile card scroll
+   reserve. The busy rule is its own rule, without :has(), so older standalone
+   WebKit builds still paint the footer in the opening viewport. Once settled
+   (which never clears), only the empty bench keeps padding at 0, so hydration
+   does not move the footer; a staged card gets the normal padding and the
+   mobile reserve back, clear of the collapsing browser toolbar. */
+#webapp-root[aria-busy="true"] #panel-patcher .workflow-body {
+  padding-block-end: 0 !important;
+}
+#webapp-root[data-shell-settled="true"] #panel-patcher .workflow-body:has(.step.is-input.is-empty) {
+  padding-block-end: 0 !important;
+}
+#webapp-root[aria-busy="true"] .tool {
+  background: transparent;
+  border-color: transparent;
+  transition: none;
+}
+/* base scale - bumped up (text read a touch small) but still responsive so it
+   eases down on narrow phones instead of a flat size */
+:root:has(.rw-app) {
+  scrollbar-gutter: stable;
+  font-size: clamp(15px, 13px + 0.42vw, 17px);
+}
+.rw-app {
+  --mono:
+    ui-monospace, "SF Mono", "SFMono-Regular", "Cascadia Code", "Roboto Mono", Menlo, Consolas, "Liberation Mono",
+    monospace;
+  /* `viewport-fit=cover` exposes the PWA's device insets; browser tabs resolve
+     these to zero. Vertical insets belong to the shell, while side insets are
+     applied locally to the footer below. */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --pwa-top-gap: 0px;
+  --pwa-footer-reserve: 0px;
+  /* the only piece of dock geometry the rest of the page consumes; masthead.css
+     raises it below the dock threshold */
+  --dock-h: 0px;
+  /* The hero height MUST reserve space for the masthead, format disclosure,
+     step heading, next-step line, and margins. */
+  --hero-chrome: calc(294px + var(--safe-t) + var(--safe-b) + var(--pwa-top-gap) + var(--pwa-footer-reserve));
+  /* the empty-section family recipe (hero drop, add-row, needs-input, ghost
+     slots): solid seam + thread-tinted fill strung with warp, lighting up on
+     hover. Composed from theme-switched vars, so no per-theme overrides are
+     needed. */
+  --empty-fill: color-mix(in oklab, var(--thread) 4%, var(--plate-2));
+  --empty-fill-hover: color-mix(in oklab, var(--thread) 8%, var(--plate-2));
+  --empty-border-hover: color-mix(in oklab, var(--thread) 45%, var(--seam-strong));
+  /* warp strung across a waiting surface - the meter's empty-track recipe,
+     much fainter and sparser, because these sit behind copy. An empty target
+     isn't blank: the loom is dressed and waiting for weft. */
+  --warp-lines: repeating-linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--thread) 7%, transparent) 0 1px,
+    transparent 1px 13px
+  );
+  /* flex column so the workbench fills the viewport height */
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  margin: 0;
+  font: 500 1rem / 1.5 var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  color: var(--ink);
+  background: radial-gradient(
+      1100px 320px at 50% -140px,
+      color-mix(in oklab, var(--thread) 5%, transparent),
+      transparent 70%
+    )
+    var(--chassis);
+  transition:
+    background 0.25s,
+    color 0.25s;
+}
+/* Readouts use the technical face; display headings and guide prose keep the
+   UI face and differ by weight and tracking (system fonts lack a width axis). */
+.rw-app .mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+.rw-app .ck {
+  font-family: var(--mono);
+}
+.rw-app .ck .ck-v {
+  letter-spacing: 0;
+}
+
+/* --- input staging treatment (CLS: card holds resolved height through staging) --- */
+/* slim progress bar on the card's top edge during staging - a determinate width
+   when the percent is known, an animated sliding segment when it isn't. Removed
+   once the work finishes (the card no longer carries a bar). */
+.rw-app .card.has-stage-bar {
+  position: relative;
+}
+/* Short linear tween only: 1%-bucket ticks arrive faster than a .3s ease can
+   settle, so each update restarted one and the bar trailed the percent readout
+   - a fast bare-ROM checksum finished with the bar still crawling near the
+   middle. --prog-tween stays under the tick cadence, so it smooths the steps
+   without falling behind. */
+.rw-app .card .stage-bar {
+  position: absolute;
+  inset: 0 auto auto 0;
+  height: 3px;
+  background: var(--thread);
+  border-start-start-radius: inherit;
+  box-shadow: 0 0 8px color-mix(in oklab, var(--thread) 55%, transparent);
+  transition: width var(--prog-tween);
+}
+/* The segment ping-pongs between the card's two edges and never leaves them:
+   the card does not clip, and patch cards pair into two columns above 1100px,
+   so a segment that travelled past the card's own width painted itself over the
+   neighbouring card's staging bar. `alternate` is what keeps the travel bounded
+   - a one-way slide needs off-card room to hide its restart. */
+.rw-app .card .stage-bar.is-indeterminate {
+  width: 30%;
+  animation: stage-bar-indeterminate 0.9s ease-in-out infinite alternate;
+}
+@keyframes stage-bar-indeterminate {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    /* 30% wide, so 233.33% of its own width lands its right edge on the card's. */
+    transform: translateX(233.33%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .card .stage-bar {
+    transition: none;
+  }
+  .rw-app .card .stage-bar.is-indeterminate {
+    animation: none;
+  }
+}
+/* status in the meta line - sized/condensed to match the size + tag chips so it
+   reads as part of that row, sitting to the right of the platform/format tag. */
+.rw-app .stage-status {
+  display: inline-flex;
+  gap: var(--sp-s);
+  align-items: baseline;
+  font-size: var(--badge-fs);
+  color: var(--ink-3);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.rw-app .stage-status::before {
+  margin-inline-end: 1px;
+  color: var(--ink-4);
+  content: "·";
+}
+.rw-app .stage-status .pct {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--thread-text);
+}
+.rw-app button {
+  font: inherit;
+  color: inherit;
+}
+.rw-app svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rw-app a {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .rw-app a:hover {
+    color: var(--thread-text);
+  }
+}
+@media (display-mode: standalone) {
+  .rw-app {
+    --pwa-top-gap: var(--sp-xs);
+    --pwa-footer-reserve: var(--sp-l);
+  }
+}
+/* Touch devices need active feedback because they lack hover. */
+.rw-app a:active {
+  color: var(--thread-text);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+.rw-app :focus-visible {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* a dialog and its body are only focused programmatically (to park initial focus
+   off the controls) - neither must ever draw a focus ring */
+.dlg-body:focus,
+.dlg-body:focus-visible,
+.dlg:focus,
+.dlg:focus-visible {
+  outline: none;
+}
+
+.rw-app .app {
+  --app-max: 1220px;
+  --app-max-docs: 96rem;
+
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+  max-width: var(--app-max);
+  padding-block-start: calc(var(--safe-t) + var(--pwa-top-gap));
+  padding-inline: var(--gutter);
+  margin-inline: auto;
+}
+/* Docs run a navigation rail beside the document, so the route needs more room
+   than the workflow forms do.
+
+   Keyed on the panel being visible, not on the docs markup existing: a visited
+   view stays mounted under `hidden`, so `:has(.docs-workbench)` would keep the
+   wide shell on every route once docs had been opened once. The desktop rule in
+   masthead.css re-adds the sidebar column to both widths. */
+.rw-app .app:has(#panel-docs:not([hidden])) {
+  max-width: var(--app-max-docs);
+}

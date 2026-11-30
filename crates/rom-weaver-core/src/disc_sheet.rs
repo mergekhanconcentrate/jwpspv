@@ -1,0 +1,406 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+//! Lightweight disc-sheet reference enumeration.
+//!
+//! Purely enumerates files referenced by `.cue` and `.gdi` sheets without disc
+//! geometry or filesystem access. The app needs this smaller view for staging
+//! and `--target` matching before track files exist; full geometry remains in
+//! the container layer.
+
+use std::path::{Path, PathBuf};
+
+use crate::error::{Result, RomWeaverError};
+
+/// The kind of disc sheet, distinguished by extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscSheetKind {
+    /// A CD-ROM `.cue` sheet.
+    Cue,
+    /// A GD-ROM `.gdi` sheet.
+    Gdi,
+}
+
+/// The data files a disc sheet references, in declaration order with duplicates
+/// removed (a single `FILE` can back several `TRACK`s).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscSheetRefs {
+    /// Whether this came from a `.cue` or a `.gdi`.
+    pub kind: DiscSheetKind,
+    /// The sheet that was parsed.
+    pub sheet_path: PathBuf,
+    /// Referenced data-file names exactly as written in the sheet (no path
+    /// resolution), in order, de-duplicated.
+    pub referenced_files: Vec<String>,
+}
+
+/// Classify `path` as a disc sheet by its extension. Returns `None` for any
+/// other input (a plain ROM, an archive, ...).
+pub fn detect_disc_sheet(path: &Path) -> Option<DiscSheetKind> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "cue" => Some(DiscSheetKind::Cue),
+        "gdi" => Some(DiscSheetKind::Gdi),
+        _ => None,
+    }
+}
+
+/// Parse a `.cue`/`.gdi` and return the ordered, de-duplicated list of data
+/// files it references. Does no frame math and does **not** require the
+/// referenced files to exist.
+///
+/// Returns an error if `path` is not a recognized disc sheet or if the sheet is
+/// malformed (missing `FILE` name, empty/invalid `.gdi`).
+pub fn enumerate_disc_sheet_refs(path: &Path) -> Result<DiscSheetRefs> {
+    let (kind, referenced_files) = read_disc_sheet_refs(path, push_unique)?;
+    Ok(DiscSheetRefs {
+        kind,
+        sheet_path: path.to_path_buf(),
+        referenced_files,
+    })
+}
+
+/// Read every declared filename, preserving repeated names and case variants.
+/// Source protection MUST keep these names distinct until filesystem identity is checked.
+pub fn enumerate_disc_sheet_file_names(path: &Path) -> Result<Vec<String>> {
+    read_disc_sheet_refs(path, |out, name| out.push(name.to_string())).map(|(_, names)| names)
+}
+
+fn read_disc_sheet_refs(
+    path: &Path,
+    collect: fn(&mut Vec<String>, &str),
+) -> Result<(DiscSheetKind, Vec<String>)> {
+    let kind = detect_disc_sheet(path).ok_or_else(|| {
+        RomWeaverError::Validation(format!(
+            "`{}` is not a disc sheet (.cue/.gdi)",
+            path.display()
+        ))
+    })?;
+    let text = std::fs::read_to_string(path)?;
+    let referenced_files = match kind {
+        DiscSheetKind::Cue => enumerate_cue_refs_with(&text, path, collect)?,
+        DiscSheetKind::Gdi => enumerate_gdi_refs_with(&text, path, collect)?,
+    };
+    Ok((kind, referenced_files))
+}
+
+/// Parse sheet text into ordered, de-duplicated references without I/O.
+/// `label` is used only in errors.
+pub fn parse_disc_sheet_refs_from_text(
+    kind: DiscSheetKind,
+    text: &str,
+    label: &str,
+) -> Result<Vec<String>> {
+    let path = Path::new(label);
+    match kind {
+        DiscSheetKind::Cue => enumerate_cue_refs(text, path),
+        DiscSheetKind::Gdi => enumerate_gdi_refs(text, path),
+    }
+}
+
+/// Return the `.gdi` sitting next to a `.cue` (same stem) when it exists. A
+/// `.cue` with a sibling `.gdi` is treated as a GD-ROM whose referenced files
+/// are the union of both sheets, so callers stage both sheets and both file
+/// sets.
+pub fn sibling_gdi_path(cue_path: &Path) -> Option<PathBuf> {
+    if detect_disc_sheet(cue_path) != Some(DiscSheetKind::Cue) {
+        return None;
+    }
+    let gdi_path = cue_path.with_extension("gdi");
+    gdi_path.is_file().then_some(gdi_path)
+}
+
+/// Push `name` onto `out` unless an equal name (case-insensitive) is already
+/// present, preserving first-seen order.
+fn push_unique(out: &mut Vec<String>, name: &str) {
+    let lowered = name.to_ascii_lowercase();
+    if !out
+        .iter()
+        .any(|existing| existing.to_ascii_lowercase() == lowered)
+    {
+        out.push(name.to_string());
+    }
+}
+
+/// Collect the `FILE "<name>" <TYPE>` references from a cue sheet, in order.
+fn enumerate_cue_refs(text: &str, path: &Path) -> Result<Vec<String>> {
+    enumerate_cue_refs_with(text, path, push_unique)
+}
+
+fn enumerate_cue_refs_with(
+    text: &str,
+    path: &Path,
+    collect: fn(&mut Vec<String>, &str),
+) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let keyword_end = line.find(char::is_whitespace).unwrap_or(line.len());
+        if !line[..keyword_end].eq_ignore_ascii_case("FILE") {
+            continue;
+        }
+        let remainder = line[keyword_end..].trim_start();
+        let (name, _) = split_token(remainder)
+            .filter(|(name, _)| !name.is_empty())
+            .ok_or_else(|| {
+                RomWeaverError::Validation(format!(
+                    "invalid FILE entry in cue `{}`",
+                    path.display()
+                ))
+            })?;
+        collect(&mut files, name);
+    }
+    if files.is_empty() {
+        return Err(RomWeaverError::Validation(format!(
+            "cue `{}` does not reference any FILE entries",
+            path.display()
+        )));
+    }
+    Ok(files)
+}
+
+/// Collect the filename column (5th token) from each track line of a gdi sheet.
+fn enumerate_gdi_refs(text: &str, path: &Path) -> Result<Vec<String>> {
+    enumerate_gdi_refs_with(text, path, push_unique)
+}
+
+fn enumerate_gdi_refs_with(
+    text: &str,
+    path: &Path,
+    collect: fn(&mut Vec<String>, &str),
+) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+    for entry in gdi_track_entries(text, path)? {
+        collect(&mut files, entry.name);
+    }
+    if files.is_empty() {
+        return Err(RomWeaverError::Validation(format!(
+            "gdi `{}` does not define any tracks",
+            path.display()
+        )));
+    }
+    Ok(files)
+}
+
+/// One track line of a gdi sheet.
+struct GdiTrackEntry<'a> {
+    name: &'a str,
+    /// The byte offset column; `None` when it is absent or not a number.
+    file_offset: Option<u64>,
+}
+
+/// Walk the track lines of a gdi sheet after validating its track-count header.
+fn gdi_track_entries<'a>(text: &'a str, path: &Path) -> Result<Vec<GdiTrackEntry<'a>>> {
+    let mut entries = Vec::new();
+    let mut saw_header = false;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !saw_header {
+            line.parse::<usize>().map_err(|_| {
+                RomWeaverError::Validation(format!(
+                    "gdi `{}` has an invalid track count header",
+                    path.display()
+                ))
+            })?;
+            saw_header = true;
+            continue;
+        }
+        // number, physframeofs, track_type, sector_size, name, file_offset
+        let entry = (|| {
+            let (_number, rest) = split_token(line)?;
+            let (_physframeofs, rest) = split_token(rest)?;
+            let (_track_type, rest) = split_token(rest)?;
+            let (_sector_size, rest) = split_token(rest)?;
+            let (name, rest) = split_token(rest)?;
+            let file_offset = split_token(rest).and_then(|(offset, _)| offset.parse().ok());
+            (!name.is_empty()).then_some(GdiTrackEntry { name, file_offset })
+        })()
+        .ok_or_else(|| {
+            RomWeaverError::Validation(format!(
+                "gdi track entry in `{}` is missing its filename",
+                path.display()
+            ))
+        })?;
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+/// Read each track's `(file name, file offset)` pair from a `.gdi` sheet, in
+/// declaration order. Repeated names are kept. A track whose offset column is
+/// missing or not a number is left out.
+pub fn enumerate_gdi_file_offsets(path: &Path) -> Result<Vec<(String, u64)>> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(gdi_track_entries(&text, path)?
+        .into_iter()
+        .filter_map(|entry| Some((entry.name.to_string(), entry.file_offset?)))
+        .collect())
+}
+
+/// Split the first whitespace- or quote-delimited token off `text`, returning
+/// `(token, remainder)`. Mirrors the cue/gdi tokenizer used by the container
+/// crates: a leading `"` quotes a token up to the next `"`.
+fn split_token(text: &str) -> Option<(&str, &str)> {
+    let trimmed = text.trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        Some((&rest[..end], &rest[end + 1..]))
+    } else {
+        let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+        Some((&trimmed[..end], &trimmed[end..]))
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/disc_sheet.rs"]
+mod source_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use assert_fs::prelude::*;
+
+    #[test]
+    fn detect_recognizes_cue_and_gdi_case_insensitively() {
+        assert_eq!(
+            detect_disc_sheet(Path::new("game.cue")),
+            Some(DiscSheetKind::Cue)
+        );
+        assert_eq!(
+            detect_disc_sheet(Path::new("game.CUE")),
+            Some(DiscSheetKind::Cue)
+        );
+        assert_eq!(
+            detect_disc_sheet(Path::new("game.GDI")),
+            Some(DiscSheetKind::Gdi)
+        );
+        assert_eq!(detect_disc_sheet(Path::new("game.bin")), None);
+        assert_eq!(detect_disc_sheet(Path::new("game")), None);
+    }
+
+    #[test]
+    fn enumerate_cue_collects_files_in_order() {
+        let cue = concat!(
+            "FILE \"Game (Track 1).bin\" BINARY\n",
+            "  TRACK 01 MODE2/2352\n",
+            "    INDEX 01 00:00:00\n",
+            "FILE \"Game (Track 2).bin\" BINARY\n",
+            "  TRACK 02 AUDIO\n",
+            "    INDEX 00 00:00:00\n",
+            "    INDEX 01 00:02:00\n",
+        );
+        let files = enumerate_cue_refs(cue, Path::new("game.cue")).expect("parse");
+        assert_eq!(
+            files,
+            vec![
+                "Game (Track 1).bin".to_string(),
+                "Game (Track 2).bin".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn enumerate_cue_dedupes_repeated_file_and_takes_bareword() {
+        let cue = concat!(
+            "FILE game.bin BINARY\n",
+            "  TRACK 01 MODE1/2352\n",
+            "    INDEX 01 00:00:00\n",
+            "  TRACK 02 AUDIO\n",
+            "    INDEX 00 10:00:00\n",
+            "FILE game.bin BINARY\n",
+            "  TRACK 03 AUDIO\n",
+            "    INDEX 01 20:00:00\n",
+        );
+        let files = enumerate_cue_refs(cue, Path::new("game.cue")).expect("parse");
+        assert_eq!(files, vec!["game.bin".to_string()]);
+    }
+
+    #[test]
+    fn enumerate_cue_rejects_empty() {
+        let error = enumerate_cue_refs("REM nothing here\n", Path::new("game.cue"))
+            .expect_err("should reject");
+        assert!(matches!(error, RomWeaverError::Validation(_)));
+    }
+
+    #[test]
+    fn enumerate_gdi_collects_filename_column() {
+        let gdi = "2\n1 0 4 2352 track01.bin 0\n2 600 0 2352 track02.raw 0\n";
+        let files = enumerate_gdi_refs(gdi, Path::new("game.gdi")).expect("parse");
+        assert_eq!(
+            files,
+            vec!["track01.bin".to_string(), "track02.raw".to_string()]
+        );
+    }
+
+    #[test]
+    fn enumerate_gdi_handles_quoted_filename_with_spaces() {
+        let gdi = "1\n1 0 4 2352 \"disc track 01.bin\" 0\n";
+        let files = enumerate_gdi_refs(gdi, Path::new("game.gdi")).expect("parse");
+        assert_eq!(files, vec!["disc track 01.bin".to_string()]);
+    }
+
+    #[test]
+    fn enumerate_gdi_rejects_bad_header() {
+        let error =
+            enumerate_gdi_refs("notanumber\n", Path::new("game.gdi")).expect_err("should reject");
+        assert!(matches!(error, RomWeaverError::Validation(_)));
+    }
+
+    #[test]
+    fn parse_from_text_matches_cue_and_gdi_grammar() {
+        let cue = "FILE \"a.bin\" BINARY\n  TRACK 01 MODE1/2352\nFILE \"b.bin\" BINARY\n";
+        assert_eq!(
+            parse_disc_sheet_refs_from_text(DiscSheetKind::Cue, cue, "game.cue").expect("cue"),
+            vec!["a.bin".to_string(), "b.bin".to_string()]
+        );
+        let gdi = "1\n1 0 4 2352 track01.bin 0\n";
+        assert_eq!(
+            parse_disc_sheet_refs_from_text(DiscSheetKind::Gdi, gdi, "game.gdi").expect("gdi"),
+            vec!["track01.bin".to_string()]
+        );
+        assert!(
+            parse_disc_sheet_refs_from_text(DiscSheetKind::Cue, "REM only\n", "game.cue").is_err()
+        );
+    }
+
+    #[test]
+    fn enumerate_disc_sheet_refs_reads_from_disk() {
+        let dir = assert_fs::TempDir::new().expect("tempdir");
+        let cue = dir.child("game.cue");
+        cue.write_str("FILE \"track01.bin\" BINARY\n  TRACK 01 MODE1/2352\n")
+            .expect("write");
+        let refs = enumerate_disc_sheet_refs(cue.path()).expect("enumerate");
+        assert_eq!(refs.kind, DiscSheetKind::Cue);
+        assert_eq!(refs.referenced_files, vec!["track01.bin".to_string()]);
+    }
+
+    #[test]
+    fn enumerate_rejects_non_sheet() {
+        let dir = assert_fs::TempDir::new().expect("tempdir");
+        let bin = dir.child("game.bin");
+        bin.write_str("not a sheet").expect("write");
+        let error = enumerate_disc_sheet_refs(bin.path()).expect_err("should reject");
+        assert!(matches!(error, RomWeaverError::Validation(_)));
+    }
+
+    #[test]
+    fn sibling_gdi_only_for_cue_with_existing_gdi() {
+        let dir = assert_fs::TempDir::new().expect("tempdir");
+        let cue = dir.child("game.cue");
+        cue.write_str("FILE \"game.bin\" BINARY\n")
+            .expect("write cue");
+        assert_eq!(sibling_gdi_path(cue.path()), None);
+        let gdi = dir.child("game.gdi");
+        gdi.write_str("1\n1 0 4 2352 game.bin 0\n")
+            .expect("write gdi");
+        assert_eq!(sibling_gdi_path(cue.path()), Some(gdi.path().to_path_buf()));
+        assert_eq!(sibling_gdi_path(dir.child("game.bin").path()), None);
+    }
+}

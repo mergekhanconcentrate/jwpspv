@@ -1,0 +1,49 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "rom-weaver-checksum"
+authors.workspace = true
+description = "Checksum engines for rom-weaver: CRC-32, CRC-32C, CRC-16, Adler-32, MD5, SHA-1, SHA-256, and BLAKE3, plus a single-pass streaming engine with copier-header-aware and N64 byte-order variants."
+keywords = ["checksum", "crc32", "blake3", "sha1", "rom"]
+categories = ["algorithms", "emulators"]
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+adler2.workspace = true
+blake3 = { workspace = true, features = ["rayon"] }
+crc16.workspace = true
+crc32c.workspace = true
+crc32fast.workspace = true
+md-5.workspace = true
+rayon = { workspace = true }
+rom-weaver-core = { path = "../rom-weaver-core", version = "0.28.0" }
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_arch = "x86")'.dependencies]
+# BLAKE3's 32-bit C AVX-512 probe is accepted by Clang but its intrinsics fail
+# to compile. The pure implementation keeps both i686 release targets portable.
+blake3 = { workspace = true, features = ["pure"] }
+
+[dev-dependencies]
+proptest = "1.6.0"
+
+[build-dependencies]
+serde_json.workspace = true
+
+[package.metadata.cargo-machete]
+# cargo-machete matches the crate *name*; `md-5` is imported as `md5`
+# (src/core.rs), so it reads as unused. Same for the other md-5 users below.
+ignored = ["md-5"]
+
+[lints]
+workspace = true

@@ -1,0 +1,274 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+import { describe, expect, it } from "vitest";
+import {
+  classifyDropEntry,
+  countDropEntries,
+  isEmulatorSaveExportName,
+  isUsableDropFile,
+  planDropDestinations,
+  planConversionDestination,
+  planDropRedirect,
+  planRoutedDrop,
+  readDropEntries,
+} from "../../src/public/react/drop-destination.ts";
+import { GUIDE_CONVERSIONS, guideFilesFor } from "../../src/webapp/guide-conversion.ts";
+
+const counts = (...names: string[]) => countDropEntries(names.map((name) => ({ name })));
+const plan = (...names: string[]) => planDropDestinations(counts(...names));
+
+describe("classifyDropEntry", () => {
+  it("reads patches, weaves, saves, ROMs and unknown files by name", () => {
+    expect(classifyDropEntry({ name: "translation.bps" })).toBe("patch");
+    expect(classifyDropEntry({ name: "rom-weaver-weave.json" })).toBe("patch");
+    expect(classifyDropEntry({ name: "game.sfc" })).toBe("rom");
+    expect(classifyDropEntry({ name: "game.sav" })).toBe("save");
+    expect(classifyDropEntry({ name: "readme.txt" })).toBe("unknown");
+  });
+
+  it("counts an archive as a ROM unless its name or listing says patch", () => {
+    expect(classifyDropEntry({ name: "game.zip" })).toBe("rom");
+    expect(classifyDropEntry({ name: "hack.bps.zip" })).toBe("patch");
+    expect(classifyDropEntry({ archiveBucket: "patch", name: "release.7z" })).toBe("patch");
+  });
+});
+
+describe("isEmulatorSaveExportName", () => {
+  it("matches the backups Saves & storage exports, compressed or not", () => {
+    expect(isEmulatorSaveExportName("Zelda.rw-emulator-save.zip")).toBe(true);
+    expect(isEmulatorSaveExportName("Zelda.RW-EMULATOR-SAVE.json")).toBe(true);
+    expect(isEmulatorSaveExportName("Zelda.rw-emulator-save (1).zip")).toBe(true);
+    expect(isEmulatorSaveExportName("Zelda.rw-emulator-save(12).json")).toBe(true);
+    expect(isEmulatorSaveExportName("game.zip")).toBe(false);
+    expect(isEmulatorSaveExportName("rom-weaver-weave.json")).toBe(false);
+  });
+});
+
+describe("save backups", () => {
+  it("classify as backups, which count toward no workflow", () => {
+    expect(classifyDropEntry({ name: "Zelda.rw-emulator-save.zip" })).toBe("backup");
+    expect(counts("Zelda.rw-emulator-save.zip", "game.nes")).toMatchObject({ backups: 1, roms: 1, unknown: 0 });
+    expect(plan("Zelda.rw-emulator-save.json")).toEqual({ destinations: [], mixed: false });
+  });
+});
+
+describe("countDropEntries", () => {
+  it("folds cue/gdi track files into their sheet", () => {
+    expect(counts("game.cue", "game (Track 1).bin", "game (Track 2).bin").roms).toBe(1);
+    expect(counts("a.bin", "b.bin").roms).toBe(2);
+  });
+});
+
+describe("planDropDestinations", () => {
+  it("offers Apply or Weave for a weave alongside its source files", () => {
+    expect(plan("rom-weaver-weave.json", "game.sfc", "fix.ips")).toEqual({
+      destinations: ["patcher", "weave"],
+      mixed: false,
+    });
+  });
+
+  it("sends patches alone, or one ROM with patches, to Apply", () => {
+    expect(plan("translation.bps")).toEqual({ destinations: ["patcher"], mixed: false });
+    expect(plan("game.sfc", "translation.bps", "fix.ips")).toEqual({ destinations: ["patcher"], mixed: false });
+  });
+
+  it("asks Apply or Test for one ROM", () => {
+    expect(plan("game.sfc")).toEqual({ destinations: ["patcher", "test"], mixed: false });
+  });
+
+  it("sends a ROM with its save to Test", () => {
+    expect(plan("Pokemon Red.gb", "Pokemon Red.sav")).toEqual({ destinations: ["test"], mixed: false });
+  });
+
+  it("sends a save alone to Test, and saves with patches to Apply", () => {
+    expect(plan("Pokemon Red.sav")).toEqual({ destinations: ["test"], mixed: false });
+    expect(plan("Pokemon Red.sav", "fix.ips")).toEqual({ destinations: ["patcher"], mixed: false });
+  });
+
+  it("sends two ROMs to Create and a disc to Apply or Test", () => {
+    expect(plan("original.sfc", "my-hack.sfc")).toEqual({ destinations: ["creator"], mixed: false });
+    expect(plan("game.cue", "game (Track 1).bin").destinations).toEqual(["patcher", "test"]);
+  });
+
+  it("asks Create or Apply, flagged mixed, for several ROMs with patches", () => {
+    expect(plan("original.sfc", "my-hack.sfc", "fix.ips")).toEqual({
+      destinations: ["creator", "patcher"],
+      mixed: true,
+    });
+  });
+
+  it("does nothing for an empty drop", () => {
+    expect(plan()).toEqual({ destinations: [], mixed: false });
+  });
+});
+
+describe("planDropRedirect", () => {
+  it("offers Apply before Test when patches arrive on Test", () => {
+    expect(planDropRedirect("test", counts("game.sfc", "translation.bps"))).toEqual({
+      reason: "applyBeforeTest",
+      to: "patcher",
+    });
+    expect(planDropRedirect("test", counts("game.gb", "game.sav"))).toBeNull();
+  });
+
+  it("keeps patches on Create and offers Apply for patches on Trim", () => {
+    expect(planDropRedirect("creator", counts("game.sfc", "hack.ips"))).toBeNull();
+    expect(planDropRedirect("trim", counts("hack.ips"))?.to).toBe("patcher");
+    expect(planDropRedirect("creator", counts("a.sfc", "b.sfc", "hack.ips"))).toBeNull();
+  });
+
+  it("offers Create for two ROMs on Apply, ignoring saves and unknown files", () => {
+    expect(planDropRedirect("patcher", counts("a.sfc", "b.sfc"))?.to).toBe("creator");
+    expect(planDropRedirect("patcher", counts("a.sfc", "a.sav", "notes.txt"))).toBeNull();
+  });
+
+  it("does not offer Create on Apply for an archive it has not listed", () => {
+    expect(planDropRedirect("patcher", counts("game.sfc", "SMB3 Hack v1.0.zip"))).toBeNull();
+  });
+
+  it("never redirects from workflows that take any file", () => {
+    expect(planDropRedirect("identify", counts("game.sfc", "hack.ips"))).toBeNull();
+    expect(planDropRedirect("home", counts("game.sfc", "hack.ips"))).toBeNull();
+  });
+});
+
+describe("readDropEntries", () => {
+  it.each([
+    ["release.zip", "rom-weaver-weave.json", ["game.sfc", "fix.ips"]],
+    ["release.zip", "rom-weaver-bundle.json", ["fix.ips"]],
+    ["fix.bps.zip", "./ROM-WEAVER-WEAVE.JSON", ["fix.bps"]],
+  ])("offers Apply or Weave for %s containing %s", async (name, manifest, members) => {
+    const entries = await readDropEntries([new File(["zip"], name)], async () => [manifest, ...members]);
+    expect(planDropDestinations(countDropEntries(entries))).toEqual({
+      destinations: ["patcher", "weave"],
+      mixed: false,
+    });
+    expect(planDropRedirect("test", countDropEntries(entries))?.to).toBe("patcher");
+  });
+
+  it("does not treat a nested or compressed archive member as a root weave", async () => {
+    const entries = await readDropEntries([new File(["zip"], "release.zip")], async () => [
+      "examples/rom-weaver-weave.json",
+      "rom-weaver-weave.json.gz",
+      "game.sfc",
+    ]);
+    expect(planDropDestinations(countDropEntries(entries)).destinations).toEqual(["patcher", "test"]);
+  });
+
+  it("lists archives so a zipped patch routes to Apply with its ROM", async () => {
+    const listed: string[] = [];
+    const entries = await readDropEntries(
+      [new File(["x"], "game.sfc"), new File(["x"], "SMB3 Hack v1.0.zip"), new File(["x"], "fix.bps.zip")],
+      async (archive) => {
+        listed.push(archive.name);
+        return ["hack.ips", "readme.txt"];
+      },
+    );
+    expect(listed).toEqual(["SMB3 Hack v1.0.zip", "fix.bps.zip"]);
+    expect(planDropDestinations(countDropEntries(entries))).toEqual({ destinations: ["patcher"], mixed: false });
+  });
+
+  it("counts an archive as a ROM when its listing fails", async () => {
+    const entries = await readDropEntries([new File(["x"], "a.sfc"), new File(["x"], "b.zip")], () =>
+      Promise.reject(new Error("unreadable")),
+    );
+    expect(planDropDestinations(countDropEntries(entries)).destinations).toEqual(["creator"]);
+  });
+});
+
+const file = (name: string, content = "x") => new File([content], name);
+const cue = (...tracks: string[]) =>
+  file(
+    "disc.cue",
+    tracks.map((track) => `FILE "${track}" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00`).join("\n"),
+  );
+
+describe("planConversionDestination", () => {
+  it.each([
+    ["CHD", [file("game.chd")], "extract"],
+    ["an RVZ", [file("a.RVZ")], "extract"],
+    ["a single ISO", [file("game.iso")], "compress"],
+    ["a cue with its track", [cue("Game (Track 1).bin"), file("game (track 1).BIN")], "compress"],
+    ["a cue with two tracks", [cue("t1.bin", "t2.bin"), file("t1.bin"), file("t2.bin")], "compress"],
+    ["a cue with a track from a subfolder name", [cue("tracks/t1.bin"), file("t1.bin")], "compress"],
+  ] as const)("sends %s to %s", async (_label, files, expected) => {
+    expect(await planConversionDestination(files)).toBe(expected);
+  });
+
+  it.each([
+    ["nothing", []],
+    ["a ROM", [file("game.sfc")]],
+    ["two ISOs", [file("a.iso"), file("b.iso")]],
+    ["two compressed discs, which Extract cannot open together", [file("a.chd"), file("b.rvz")]],
+    ["a CHD with an ISO", [file("a.chd"), file("b.iso")]],
+    ["a cue missing its track", [cue("t1.bin", "t2.bin"), file("t1.bin")]],
+    ["a cue with an unrelated extra file", [cue("t1.bin"), file("t1.bin"), file("other.bin")]],
+    ["a cue naming no files", [file("empty.cue", "REM nothing"), file("t1.bin")]],
+    ["two cue sheets", [cue("t1.bin"), cue("t1.bin"), file("t1.bin")]],
+    ["a lone track", [file("t1.bin")]],
+  ])("does not convert %s", async (_label, files) => {
+    expect(await planConversionDestination(files)).toBeNull();
+  });
+});
+
+describe("planRoutedDrop", () => {
+  it("opens the guide's tool without asking when the drop converts there", async () => {
+    const routed = await planRoutedDrop([file("game.chd")], "extract");
+    expect(routed.openView).toBe("extract");
+  });
+
+  it("keeps a drop that converts elsewhere as a question carrying the Convert choice", async () => {
+    const routed = await planRoutedDrop([file("game.iso")], "extract");
+    expect(routed).toMatchObject({ conversion: "compress", hasDestination: true, openView: null });
+  });
+
+  it("asks on the landing page for a disc that could also be patched or played", async () => {
+    const routed = await planRoutedDrop([file("game.chd")]);
+    expect(routed).toMatchObject({ conversion: "extract", openView: null });
+  });
+
+  it("opens a tool guide's tool for any file, and a conversion guide's only for the files it converts", async () => {
+    const trim = guideFilesFor(GUIDE_CONVERSIONS["docs/trim-roms-browser"]);
+    expect((await planRoutedDrop([file("game.nds")], "trim", trim)).openView).toBe("trim");
+    expect((await planRoutedDrop([file("fix.ips")], "trim", trim)).openView).toBe("trim");
+    expect((await planRoutedDrop([file("game.nds"), file("other.gba")], "trim", trim)).openView).not.toBe("trim");
+    const identify = guideFilesFor(GUIDE_CONVERSIONS["docs/identify-roms-browser"]);
+    expect((await planRoutedDrop([file("a.sfc"), file("notes.txt")], "identify", identify)).openView).toBe("identify");
+    const extract = guideFilesFor(GUIDE_CONVERSIONS["docs/extract-files-browser"]);
+    const nfsSet = [file("hif_000000.nfs"), file("hif_000001.nfs"), file("htk.bin")];
+    expect((await planRoutedDrop(nfsSet, "extract", extract)).openView).toBe("extract");
+    const z3ds = guideFilesFor(GUIDE_CONVERSIONS["docs/convert-to-z3ds"]);
+    expect((await planRoutedDrop([file("game.3ds")], "compress", z3ds)).openView).toBe("compress");
+    expect((await planRoutedDrop([file("game.sfc")], "compress", z3ds)).openView).not.toBe("compress");
+  });
+
+  it("keeps an ISO guide for Compress from taking a cue sheet", async () => {
+    const rvz = guideFilesFor(GUIDE_CONVERSIONS["docs/convert-to-rvz"]);
+    expect((await planRoutedDrop([file("game.iso")], "compress", rvz)).openView).toBe("compress");
+    const cueDisc = [cue("t1.bin"), file("t1.bin")];
+    expect(await planConversionDestination(cueDisc)).toBe("compress");
+    expect((await planRoutedDrop(cueDisc, "compress", rvz)).openView).not.toBe("compress");
+  });
+
+  it("opens Compress for a lone .bin track dropped on the Compress guide only", async () => {
+    expect((await planRoutedDrop([file("t1.bin")], "compress")).openView).toBe("compress");
+    expect((await planRoutedDrop([file("t1.bin")])).openView).not.toBe("compress");
+    expect((await planRoutedDrop([file("t1.bin")], "extract")).openView).not.toBe("compress");
+    expect((await planRoutedDrop([file("T1.BIN"), file("t2.bin")], "compress")).openView).toBe("compress");
+    expect((await planRoutedDrop([file("disc.cue")], "compress")).openView).toBe("compress");
+    expect((await planRoutedDrop([file("t1.bin"), file("a.sfc")], "compress")).openView).not.toBe("compress");
+  });
+
+  it("still opens a lone ordinary ROM's only destination directly", async () => {
+    const routed = await planRoutedDrop([file("a.sfc"), file("b.sfc"), file("c.sfc")]);
+    expect(routed).toMatchObject({ conversion: null, openView: "creator" });
+  });
+});
+
+describe("isUsableDropFile", () => {
+  it("pre-checks only what the destination uses", () => {
+    expect(isUsableDropFile("creator", "fix.ips")).toBe(true);
+    expect(isUsableDropFile("creator", "game.sfc")).toBe(true);
+    expect(isUsableDropFile("test", "game.sav")).toBe(true);
+    expect(isUsableDropFile("patcher", "game.sav")).toBe(false);
+  });
+});

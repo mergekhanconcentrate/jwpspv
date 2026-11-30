@@ -1,0 +1,1418 @@
+/* Keep short forms from stretching to fill the viewport. */
+.rw-app .workbench {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding-block-end: clamp(8px, 2.9vw - 8px, 16px);
+}
+
+.rw-app .page-footer {
+  padding: 20px var(--pad);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: var(--ink-2);
+  text-align: center;
+  border-block-start: 1px solid var(--seam-soft);
+}
+.rw-app .page-footer-links {
+  display: inline-flex;
+  gap: var(--sp-m);
+  margin-inline-start: var(--sp-l);
+}
+.rw-app .page-footer-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+@media (max-width: 720px) and (max-height: 800px) {
+  .rw-app .workbench:has(.simple-hero.is-empty) {
+    padding-block-end: 2px;
+  }
+  /* The tight top keeps the footer in the first viewport.
+     The bottom clears the fixed dock. */
+  .rw-app .workbench:has(.simple-hero.is-empty) + .page-footer {
+    padding-block: 6px var(--sp-l);
+  }
+}
+
+/* Form sections */
+.rw-app .panel {
+  overflow: clip;
+}
+/* Breathing room below the form so the bottom action (run/progress/download)
+   isn't hugging the edge. Mobile adds much more (phone-dock.css) so the last
+   card can scroll clear of the browser's collapsing bottom toolbar. */
+.rw-app .workflow-body {
+  min-width: 0;
+  padding-block-end: clamp(16px, 3vw, 28px);
+  animation: panel-in 0.3s var(--ease);
+}
+/* Reveal form sections after identification finishes. */
+.rw-app .form-ready > .step:not(.unified-drop-step) {
+  animation: form-ready-in 0.22s var(--ease) both;
+}
+
+.rw-app .step {
+  position: relative;
+  border-block-start: 1px solid var(--seam-soft);
+}
+.rw-app .step:first-child {
+  border-block-start: 0;
+}
+/* Completed and failed steps animate a full-width status seam. */
+.rw-app .step.is-woven::before,
+.rw-app .step.is-fault::before {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 3px;
+  pointer-events: none;
+  content: "";
+  background: repeating-linear-gradient(-55deg, transparent 0 2px, var(--thread) 2px 5px, transparent 5px 7px);
+  animation: weft-throw 0.8s var(--ease) both;
+}
+/* A broken seam distinguishes failure from completion without relying on color. */
+.rw-app .step.is-fault::before {
+  background: repeating-linear-gradient(-55deg, transparent 0 2px, var(--fault) 2px 5px, transparent 5px 7px);
+  mask-image: linear-gradient(90deg, #000 0 34%, transparent 34% 39%, #000 39% 42%, transparent 42%);
+}
+@keyframes weft-throw {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+/* Leave room for controls that straddle sections. */
+.rw-app .step-head {
+  position: relative;
+  display: flex;
+  gap: var(--sp-m);
+  align-items: baseline;
+  padding: var(--step-pt) var(--pad) 2px;
+}
+/*
+ * Steps with header buttons (the emulator, Open game folder) wrap them in this group.
+ * The buttons cannot shrink, so on a narrow screen the row wraps instead of overflowing.
+ */
+.rw-app .step-head:has(> .step-head-buttons) {
+  flex-wrap: wrap;
+}
+.rw-app .step-head-buttons {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  align-self: center;
+  margin-inline: auto var(--panel-head-clear, 0px);
+}
+.rw-app .step-head[data-buttons-below] > .step-head-buttons {
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+.rw-app .step-head:has(> .seg) {
+  flex-wrap: wrap;
+}
+.rw-app .step-head > .seg {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+.rw-app .step-head-action {
+  display: none;
+}
+/* Match step headings to card-name scaling. */
+.rw-app .step-num {
+  position: relative;
+  padding: 2px 18px 2px 9px;
+  font-size: clamp(0.9rem, 1.1vw + 0.55rem, 1.06rem);
+  font-weight: 650;
+  color: var(--thread-text);
+  isolation: isolate;
+  transition: color 0.3s;
+}
+.rw-app .step-num::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  content: "";
+  background: linear-gradient(90deg, var(--thread) 52%, transparent 96%);
+  border-radius: 3px 0 0 3px;
+  opacity: 0.2;
+  mask-image: var(--weave-mask);
+  mask-size: 9px 9px;
+  transition:
+    opacity 0.3s,
+    background-color 0.3s;
+}
+.rw-app .step.is-woven .step-num {
+  color: var(--thread-text);
+}
+.rw-app .step.is-woven .step-num::before {
+  opacity: 0.42;
+}
+.rw-app .step.is-fault .step-num {
+  color: var(--fault);
+}
+.rw-app .step.is-fault .step-num::before {
+  background: linear-gradient(90deg, var(--fault) 52%, transparent 96%);
+  opacity: 0.28;
+}
+.rw-app .step-title {
+  margin: 0;
+  font-size: clamp(0.9rem, 1.1vw + 0.55rem, 1.06rem);
+  font-weight: 650;
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.rw-app .step-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2xs) var(--sp-s);
+  align-items: baseline;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+  font-size: 0.74rem;
+  color: var(--ink-3);
+}
+.rw-app .step-meta .t {
+  color: var(--thread-text);
+}
+.rw-app .step-meta:has(.rb) {
+  gap: var(--sp-s);
+  align-items: center;
+}
+.rw-app .step-meta .rb {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: var(--badge-fs);
+  color: var(--weft);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  background: var(--well);
+  border: 1px solid var(--seam-soft);
+  border-radius: 6px;
+}
+.rw-app .step-meta .rb.muted {
+  color: var(--ink-3);
+}
+.rw-app .step-meta .rb.time {
+  color: var(--thread-text);
+}
+/* Header chevron that folds a step's body away; it points up while open. */
+.rw-app .step-collapse {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  align-self: center;
+  justify-content: center;
+  width: var(--ctrl-h);
+  height: var(--ctrl-h);
+  padding: 0;
+  margin-block: calc(var(--ctrl-h) / -2);
+  color: var(--ink-3);
+  cursor: pointer;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  transition:
+    color 0.2s,
+    border-color 0.2s;
+}
+.rw-app .step-collapse svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  transition: rotate 0.2s var(--ease);
+}
+.rw-app .step-collapse[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+.rw-app .step-collapse:active {
+  color: var(--ink);
+  border-color: var(--seam-soft);
+}
+.rw-app .step-collapse:focus-visible {
+  color: var(--ink);
+  border-color: var(--seam-strong);
+}
+@media (hover: hover) {
+  .rw-app .step-collapse:hover {
+    color: var(--ink);
+    border-color: var(--seam-soft);
+  }
+}
+/* A step switched off keeps its content on show but dims it; the body is inert. */
+.rw-app .step.is-off .step-body {
+  opacity: 0.55;
+}
+/* The header switch that turns a whole step off; it reuses the patch card switch
+   and sits at the right edge with the meta chips, or alone when there are none. */
+.rw-app .step-head > .patch-enable {
+  align-self: center;
+  margin-block: calc(var(--ctrl-h) / -2);
+  margin-inline: auto 0;
+}
+.rw-app .step-head > .step-meta ~ .patch-enable {
+  margin-inline-start: 0;
+}
+/* Balance the seam between adjacent headings. */
+.rw-app .step-body {
+  padding: clamp(4px, 1vw, 6px) var(--pad) var(--step-pb);
+}
+
+/* Reset used to be an anonymous icon in the global toolbar; it belongs to the
+   workflow it resets, so it rides that panel's head instead. It reads as part of
+   the first step's heading row: right edge on the step column, centred on the
+   step 1 line. It resets the whole panel rather than that one step, so it stays
+   a sibling of the body and is placed over the row instead of being threaded
+   through every form's first step. */
+.rw-app .panel.workflow {
+  position: relative;
+}
+.rw-app .workflow-panel-head {
+  position: absolute;
+  /* the step column runs edge to edge inside a workflow panel (webapp-modals.css
+     zeroes the head's gutter), so the control's right edge is the panel's */
+  inset-block-start: calc(var(--step-lead, 0px) + var(--step-pt));
+  inset-inline-end: 0;
+  z-index: 5;
+  display: flex;
+  gap: var(--sp-m);
+  align-items: center;
+  block-size: calc(1lh + 4px);
+  /* The box is the heading's own line: the step type's `1lh`, plus the 2px the
+     number block pads above and below. Centring in it lands reset on the
+     heading's optical line whatever the type scales to - the old top-alignment
+     only looked centred because the button happened to be the same height, and
+     stopped once it was not. */
+  font-size: clamp(0.9rem, 1.1vw + 0.55rem, 1.06rem);
+}
+/* Source tabs sit above the first step, so the head aligns to the tab row.
+   The 44px matches the seg buttons. */
+.rw-app .panel.workflow:has(.save-editor-source-tabs) > .workflow-panel-head:not([data-below]) {
+  inset-block-start: 0;
+  block-size: 44px;
+}
+/* When the tabs leave no room, the head returns to the first step's title row
+   below them. The shift is measured in panel-head-fit.ts. */
+.rw-app .panel.workflow:has(.save-editor-source-tabs) > .workflow-panel-head[data-below] {
+  inset-block-start: calc(var(--step-pt) + var(--head-below-shift, 0px));
+}
+/* Find & browse mounts no step, so the content leaves a row for the dropped head. */
+.rw-app .workflow-body[data-head-room] .save-browser {
+  margin-block-start: var(--head-room);
+}
+/* Heading actions use text-only styling to match the section titles. */
+.rw-app .reset-btn,
+.rw-app .panel-view-toggle,
+.rw-app .panel-threads-btn {
+  position: relative;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  /* With no box to see, the target-size floor costs nothing to meet on the box
+     itself - and axe measures the element, not a halo drawn over it. */
+  min-block-size: 24px;
+  padding: 0;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  transition: color 0.18s;
+}
+.rw-app .reset-btn {
+  margin-inline-end: 4px;
+}
+.rw-app .reset-btn svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+/* the halo is on top of that floor, for the finger rather than the audit */
+.rw-app .reset-btn::after,
+.rw-app .panel-view-toggle::after,
+.rw-app .panel-threads-btn::after {
+  position: absolute;
+  inset: -4px -8px;
+  content: "";
+}
+/* A finger gets a 44px-tall halo. Neighbours split the head's gap at its
+   midline: at full -8px reach they overlapped across the whole gap, and the
+   later control - Reset, after the switch - took every tap in it. The halo sits
+   2px high, inside the step head's top padding, so its bottom clears the drop
+   zone under the heading. Reset ends the row, so it keeps its full reach toward
+   the panel edge. */
+@media (pointer: coarse) {
+  .rw-app .reset-btn::after,
+  .rw-app .panel-view-toggle::after,
+  .rw-app .panel-threads-btn::after {
+    inset: -12px calc(var(--sp-m) / -2) -8px;
+  }
+  .rw-app .reset-btn::after {
+    inset-inline-end: -8px;
+  }
+}
+@media (hover: hover) {
+  .rw-app .reset-btn:hover {
+    color: var(--fault);
+  }
+}
+.rw-app .reset-btn:active {
+  color: var(--fault);
+}
+.rw-app .panel-threads-btn {
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+  transition: text-decoration-color 0.18s;
+}
+@media (hover: hover) {
+  .rw-app .panel-threads-btn:hover {
+    text-decoration-color: currentColor;
+  }
+}
+.rw-app .panel-threads-btn:active {
+  text-decoration-color: currentColor;
+}
+.rw-app .panel-view-toggle input[type="checkbox"]:checked + span {
+  color: var(--thread-text);
+}
+/* Reset keeps its aria-label, so its text goes first when the heading runs out
+   of room; the switch keeps one too. These widths are the first-paint floor;
+   panel-head-fit.ts then measures the room beside the step title, which varies
+   with locale, workflow, and the switch state, and sheds labels in the same
+   order through `data-fit`. */
+@media (max-width: 419px) {
+  .rw-app .workflow-panel-head .reset-btn {
+    justify-content: center;
+    min-inline-size: 24px;
+  }
+  .rw-app .workflow-panel-head .reset-btn span {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .rw-app .workflow-panel-head .panel-view-toggle span {
+    display: none;
+  }
+}
+.rw-app .workflow-panel-head:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .reset-btn {
+  justify-content: center;
+  min-inline-size: 24px;
+}
+.rw-app .workflow-panel-head:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .reset-btn span,
+.rw-app .workflow-panel-head:is([data-fit="2"], [data-fit="3"]) .panel-view-toggle span {
+  display: none;
+}
+/* the word goes last, and only from sight: it still names the button, so the
+   accessible name keeps matching the visible count */
+.rw-app .workflow-panel-head[data-fit="3"] .panel-threads-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+/* Compress */
+.rw-app .compress-files {
+  margin-block-start: var(--sp-m);
+}
+/* Checksum */
+.rw-app .checksum-results .step-head > .rm {
+  margin-inline-start: auto;
+}
+.rw-app .checksum-results .step-body {
+  display: grid;
+  gap: var(--sp-m);
+}
+.rw-app .checksum-algos {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.rw-app .checksum-algos legend {
+  padding: 0;
+  margin-block-end: var(--sp-s);
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+.rw-app .checksum-algo-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-s);
+}
+.rw-app .checksum-algo {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+  min-height: 44px;
+  padding: var(--sp-s) var(--sp-m);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: var(--well);
+  border: 1px solid var(--seam-soft);
+  border-radius: var(--r-s);
+}
+.rw-app .checksum-algo:has(:checked) {
+  color: var(--thread-text);
+  background: color-mix(in oklab, var(--thread) 7%, var(--well));
+  border-color: color-mix(in oklab, var(--thread) 35%, var(--seam-soft));
+}
+.rw-app .checksum-algo:has(:focus-visible) {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .rw-app .checksum-algo:has(:enabled):hover {
+    border-color: var(--thread-text);
+  }
+}
+.rw-app .checksum-algo:has(:enabled):active {
+  border-color: var(--thread-text);
+}
+.rw-app .checksum-algo:has(:disabled) {
+  cursor: default;
+  opacity: 0.55;
+}
+.rw-app .checksum-extract {
+  display: flex;
+  gap: var(--sp-m);
+  align-items: center;
+  align-self: center;
+  margin-inline-start: auto;
+}
+@media (max-width: 599px) {
+  .rw-app .checksum-algo-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.rw-app .checksum-compare {
+  display: grid;
+  gap: var(--sp-2xs);
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+.rw-app .checksum-verdict {
+  margin: 0;
+  color: var(--ink-2);
+}
+/* Save Editor */
+.rw-app .save-editor-file {
+  margin-block-start: var(--sp-m);
+}
+.rw-app .save-editor-pill {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 1px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid var(--seam);
+  border-radius: 999px;
+}
+.rw-app .save-editor-pill::before {
+  width: 6px;
+  height: 6px;
+  content: "";
+  background: currentColor;
+  border-radius: 50%;
+}
+.rw-app .save-editor-pill.ok {
+  color: var(--verified);
+  background: color-mix(in oklab, var(--verified) 8%, transparent);
+  border-color: color-mix(in oklab, var(--verified) 40%, var(--seam));
+}
+.rw-app .save-editor-pill.warn {
+  color: var(--care-text);
+  background: color-mix(in oklab, var(--care) 10%, transparent);
+  border-color: color-mix(in oklab, var(--care) 45%, var(--seam));
+}
+.rw-app .save-editor-pill.bad {
+  color: var(--fault);
+  background: color-mix(in oklab, var(--fault) 8%, transparent);
+  border-color: color-mix(in oklab, var(--fault) 40%, var(--seam));
+}
+.rw-app .save-editor-identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-xs) var(--sp-m);
+  align-items: baseline;
+  min-width: 0;
+  margin: var(--sp-s) 0 0;
+  font-size: 0.84rem;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.rw-app .save-editor-candidates {
+  display: grid;
+  gap: var(--sp-s);
+  padding: var(--sp-m);
+  margin-block-start: var(--sp-s);
+  background: color-mix(in oklab, var(--care) 9%, var(--plate));
+  border: 1px solid color-mix(in oklab, var(--care) 45%, var(--seam));
+  border-radius: var(--r-m);
+}
+.rw-app .save-editor-candidates-lead {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-2);
+}
+.rw-app .save-editor-candidate-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+}
+.rw-app .save-editor-pick {
+  display: flex;
+  gap: var(--sp-xs);
+  align-items: stretch;
+}
+.rw-app .save-editor-pick .select {
+  flex: 0 1 16rem;
+  min-width: 0;
+}
+.rw-app .save-editor-candidate,
+.rw-app .save-editor-pick-title,
+.rw-app .save-editor-record {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding: 8px 12px;
+  text-align: left;
+  background: var(--plate);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-s);
+}
+.rw-app .save-editor-candidate .mono,
+.rw-app .save-editor-pick-title .mono,
+.rw-app .save-editor-record .mono {
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+@media (hover: hover) {
+  .rw-app .save-editor-candidate:hover,
+  .rw-app .save-editor-record:hover {
+    border-color: var(--thread);
+  }
+}
+.rw-app .save-editor-candidate:active,
+.rw-app .save-editor-record:active,
+.rw-app .save-editor-record[aria-pressed="true"] {
+  background: var(--well);
+  border-color: var(--thread);
+}
+.rw-app .save-editor-record:disabled {
+  opacity: 0.55;
+}
+.rw-app .save-editor-empty,
+.rw-app .save-editor-description {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-3);
+}
+/* The output step's notes and secondary actions sit under the output card. */
+.rw-app .outcard ~ .save-editor-empty,
+.rw-app .outcard ~ .save-editor-actions,
+.rw-app .outcard ~ .save-editor-ledger {
+  margin-block-start: var(--sp-s);
+}
+.rw-app .save-editor-back {
+  justify-self: start;
+  margin-block-end: var(--sp-s);
+}
+.rw-app .save-editor-fields {
+  display: grid;
+  gap: var(--sp-m);
+  min-width: 0;
+}
+/* The page's own Beta mark, beside the first step's title. */
+.rw-app .save-editor-beta {
+  padding: 1px 8px;
+  margin-inline-start: 4px;
+  font-size: 0.7rem;
+  font-weight: 650;
+  vertical-align: middle;
+  color: var(--thread-text);
+  border: 1px solid currentcolor;
+  border-radius: 999px;
+}
+/* Slot tabs and the property search share one row; the search takes what the tabs leave. */
+.rw-app .save-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: stretch;
+  min-width: 0;
+}
+.rw-app .save-editor-toolbar .save-editor-slots {
+  flex: 1 1 auto;
+}
+/* The game browser pads its own body: it sits outside the drop tray, so no tray supplies its padding or stack. */
+.rw-app .save-browser {
+  display: grid;
+  gap: var(--sp-m);
+  min-width: 0;
+  padding: var(--sp-m);
+}
+.rw-app .save-browser .save-editor-toolbar .select {
+  flex: 0 1 12rem;
+}
+.rw-app .save-editor-search {
+  position: relative;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.rw-app .save-editor-search svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 11px;
+  width: 15px;
+  height: 15px;
+  color: var(--ink-3);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.rw-app .save-editor-slots {
+  display: flex;
+  gap: var(--sp-s);
+  min-width: 0;
+}
+.rw-app .save-editor-slot {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 12px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-m);
+}
+/* A dot on a file tab that holds edits, so changes in a hidden file are not missed. */
+.rw-app .save-editor-slot-edited {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-start: var(--sp-s);
+  vertical-align: middle;
+  background: var(--thread);
+  border-radius: 50%;
+}
+.rw-app .save-editor-slot[aria-selected="true"] {
+  background: var(--plate);
+  border-color: var(--thread);
+  box-shadow: inset 0 0 0 1px var(--thread);
+}
+@media (hover: hover) {
+  .rw-app .save-editor-slot:hover {
+    border-color: var(--seam-strong);
+  }
+}
+.rw-app .save-editor-slot:active {
+  background: var(--well);
+}
+.rw-app .save-editor-group {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  /* clip, not hidden: a hidden box still scrolls when a control's touch halo
+     overhangs it and the control is scrolled into view, nudging every field. */
+  overflow: clip;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-m);
+}
+.rw-app .save-editor-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s) var(--sp-m);
+  align-items: baseline;
+  width: 100%;
+  padding: 9px 14px;
+  background: var(--plate-2);
+  border-bottom: 1px solid var(--seam-soft);
+}
+.rw-app .save-editor-group-bulk {
+  display: inline-flex;
+  gap: var(--sp-s);
+  margin-inline-start: var(--sp-m);
+}
+.rw-app .save-editor-group-title {
+  font-weight: 650;
+}
+.rw-app .save-editor-group-count {
+  margin-inline-start: auto;
+  font-size: 0.74rem;
+  color: var(--ink-3);
+}
+.rw-app .save-editor-rows {
+  display: grid;
+  min-width: 0;
+}
+.rw-app .save-editor-field {
+  display: grid;
+  grid-template-columns: minmax(140px, 210px) minmax(0, 1fr) auto;
+  gap: var(--sp-xs) var(--sp-l);
+  /* Top-aligned, so the old value and Reset appearing under the label grow the row downward and never move the control. */
+  align-items: start;
+  min-width: 0;
+  padding: 9px 14px 9px 11px;
+  border-inline-start: 3px solid transparent;
+  border-bottom: 1px solid var(--seam-soft);
+}
+.rw-app .save-editor-field:last-child {
+  border-bottom: 0;
+}
+/* A dashed stitch marks an edit not yet downloaded; it closes to a solid one once the edited save is written. */
+.rw-app .save-editor-field.is-changed {
+  background: color-mix(in oklab, var(--thread) 6%, transparent);
+  border-inline-start: 3px dashed var(--thread);
+}
+.rw-app .save-editor-field.is-written {
+  border-inline-start-style: solid;
+}
+/* The old value and Reset sit with the label they belong to, so every row's control keeps its full width. */
+.rw-app .save-editor-field-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-xs) var(--sp-s);
+  align-items: center;
+  margin-block-start: var(--sp-xs);
+  font-size: 0.8rem;
+}
+.rw-app .save-editor-field-foot.is-idle {
+  display: none;
+}
+.rw-app .save-editor-was {
+  color: var(--ink-3);
+}
+.rw-app .save-editor-field-head {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-block-start: 8px;
+}
+.rw-app .save-editor-field .save-editor-readonly {
+  align-self: center;
+}
+.rw-app .save-editor-field-head label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rw-app .save-editor-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  min-width: 0;
+}
+.rw-app .save-editor-control {
+  width: 150px;
+  min-width: 0;
+}
+/* A number box with its slider in one frame: value and step buttons on top, a bar below. All parts are 44px or taller. */
+.rw-app .save-number {
+  --number-line: var(--ink-3);
+  --number-row: 48px;
+  --number-strip: 46px;
+  --number-groove: 10px;
+  --number-knob: 14px;
+  --number-reach: calc(var(--number-knob) / 2);
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--plate);
+  border: 1px solid var(--number-line);
+  border-radius: var(--r-m);
+}
+.rw-app .save-number:has(.save-number-value:focus) {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+}
+.rw-app .save-number.is-invalid {
+  border-color: var(--fault);
+}
+.rw-app .save-number-row {
+  display: flex;
+  height: var(--number-row);
+}
+.rw-app .save-number-step {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--number-row);
+  color: var(--ink-2);
+  background: transparent;
+  border: 0;
+}
+.rw-app .save-number-step:first-child {
+  border-inline-end: 1px solid var(--seam);
+}
+.rw-app .save-number-step:last-child {
+  border-inline-start: 1px solid var(--seam);
+}
+.rw-app .save-number-step svg {
+  width: 18px;
+  height: 18px;
+}
+@media (hover: hover) {
+  .rw-app .save-number-step:hover:not(:disabled, [aria-disabled="true"]) {
+    color: var(--ink);
+    background: var(--well);
+  }
+}
+.rw-app .save-number-step:active:not(:disabled, [aria-disabled="true"]) {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 12%, var(--plate));
+}
+.rw-app .save-number-step:focus-visible {
+  outline: 2px solid var(--thread-text);
+  outline-offset: -4px;
+}
+.rw-app .save-number-step:disabled,
+.rw-app .save-number-step[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+.rw-app .save-number-value {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--sp-s);
+  font-size: 1.35rem;
+  font-weight: 650;
+  color: var(--ink);
+  text-align: center;
+  letter-spacing: 0.01em;
+  background: transparent;
+  border: 0;
+}
+.rw-app .save-number-value:focus {
+  outline: none;
+}
+.rw-app .save-number-strip {
+  display: flex;
+  gap: var(--sp-m);
+  align-items: center;
+  height: var(--number-strip);
+  padding-inline: var(--sp-m);
+  border-block-start: 1px solid var(--seam-soft);
+}
+.rw-app .save-number-limit {
+  flex: none;
+  font-size: 0.74rem;
+  color: var(--ink-3);
+}
+.rw-app .save-number-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  touch-action: pan-y;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+.rw-app .save-number-groove {
+  position: absolute;
+  inset-block: 50% auto;
+  inset-inline: 0;
+  height: var(--number-groove);
+  background:
+    repeating-linear-gradient(90deg, color-mix(in oklab, var(--thread) 22%, var(--well)) 0 1px, transparent 1px 9px),
+    var(--well);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--number-line);
+  translate: 0 -50%;
+}
+.rw-app .save-number-rail {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: var(--number-reach);
+}
+.rw-app .save-number-fill {
+  position: absolute;
+  inset-block: 50% auto;
+  inset-inline-start: calc(var(--number-reach) * -1);
+  width: calc(var(--number-reach) + 100% * var(--fraction));
+  height: var(--number-groove);
+  overflow: hidden;
+  background: var(--thread);
+  border-radius: 999px;
+  translate: 0 -50%;
+}
+/* The fill is woven thread, the same texture as the progress meter. */
+.rw-app .save-number-fill::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: rgb(255 255 255 / 0.2);
+  mask-image: var(--weave-mask);
+  mask-size: 6px 6px;
+}
+/* The handle is the meter's shuttle: an upright bar in ink, with a thread-colored bobbin, so it reads apart from the fill in both themes. */
+.rw-app .save-number-knob {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(100% * var(--fraction));
+  display: grid;
+  place-items: center;
+  width: var(--number-knob);
+  height: 30px;
+  cursor: grab;
+  background: var(--ink);
+  border: 2px solid var(--plate);
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.28);
+  translate: -50% -50%;
+  transition: height 0.12s var(--ease);
+}
+.rw-app .save-number-knob::before {
+  width: 2px;
+  height: 45%;
+  content: "";
+  background: var(--thread);
+  border-radius: 1px;
+}
+/* A wider invisible grab area, so pressing near the slim handle still grabs it. */
+.rw-app .save-number-knob::after {
+  position: absolute;
+  inset: -6px -12px;
+  content: "";
+}
+@media (hover: hover) {
+  .rw-app .save-number-track:hover .save-number-knob {
+    height: 34px;
+  }
+}
+.rw-app .save-number-track:active .save-number-knob,
+.rw-app .save-number.is-dragging .save-number-knob {
+  height: 36px;
+}
+.rw-app .save-number.is-dragging .save-number-knob {
+  cursor: grabbing;
+}
+.rw-app .save-number-track:focus-visible .save-number-knob {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 3px;
+}
+.rw-app .save-number-track[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: 0.5;
+}
+.rw-app .save-editor-range,
+.rw-app .save-editor-warning {
+  font-size: 0.74rem;
+  color: var(--ink-3);
+}
+.rw-app .save-editor-warning {
+  grid-column: 1 / -1;
+  color: var(--care-text);
+}
+.rw-app .save-editor-readonly {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.rw-app .save-editor-tag {
+  padding: 1px 8px;
+  font-family: var(--font);
+  font-size: 0.72rem;
+  color: var(--ink-3);
+  border: 1px solid var(--seam-soft);
+  border-radius: 999px;
+}
+.rw-app .save-editor-field-error {
+  grid-column: 2 / -1;
+  font-size: 0.75rem;
+  color: var(--fault);
+  overflow-wrap: anywhere;
+}
+.rw-app .save-editor-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  background: var(--well);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-s);
+}
+.rw-app .save-editor-segment-option {
+  position: relative;
+  padding: 5px 11px;
+  font-size: 0.82rem;
+  cursor: pointer;
+  border-inline-end: 1px solid var(--seam-soft);
+}
+.rw-app .save-editor-segment-option:last-child {
+  border-inline-end: 0;
+}
+.rw-app .save-editor-segment-option input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+}
+.rw-app .save-editor-segment-option.is-on {
+  font-weight: 600;
+  color: var(--plate);
+  background: var(--ink);
+}
+.rw-app .save-editor-segment-option:has(input:focus-visible) {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+}
+.rw-app .save-editor-segment-option:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+/* Toggles are chips: a tick circle and the name, filled when on, dashed while an edit is pending. */
+.rw-app .save-editor-toggles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: var(--sp-s);
+  padding: 12px 14px;
+}
+/* Chips share columns so a long list reads as a grid; the bit name sits at the far end. */
+.rw-app .save-editor-toggle {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--sp-s);
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px 0 10px;
+  font-size: 0.85rem;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: var(--plate-2);
+  border: 1px solid var(--seam-strong);
+  border-radius: 999px;
+}
+/* The shared checkbox style (a later layer) keeps this input in flow, so it sits across every cell instead of taking a column of its own. */
+.rw-app .save-editor-toggle > input[type="checkbox"] {
+  grid-area: 1 / 1 / 2 / -1;
+  opacity: 0;
+  clip-path: inset(50%);
+}
+/* A single yes/no field: a 38 x 22 track with a 14 px knob. */
+.rw-app .save-editor-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  appearance: none;
+  cursor: pointer;
+  background: var(--well);
+  border: 1px solid var(--seam-strong);
+  border-radius: 999px;
+}
+.rw-app .save-editor-switch::before {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  width: 14px;
+  height: 14px;
+  content: "";
+  background: var(--ink-3);
+  border-radius: 50%;
+}
+.rw-app .save-editor-switch:checked {
+  background: var(--thread);
+  border-color: var(--thread);
+}
+.rw-app .save-editor-switch:checked::before {
+  background: var(--plate);
+  translate: 16px 0;
+}
+.rw-app .save-editor-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.rw-app .save-editor-switch:focus-visible {
+  outline: 2px solid var(--thread);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rw-app .save-editor-switch::before {
+    transition: translate 0.12s ease;
+  }
+}
+.rw-app .save-editor-switch-hit {
+  display: inline-flex;
+  justify-self: start;
+}
+/* A finger gets a 44px-tall halo on the editor's slim controls without changing
+   the layout. The halos grow only vertically, so side-by-side neighbours never
+   overlap. Wrapped game choices sit one small gap apart, so theirs split that
+   gap at its midline instead: a full halo would hand the gap to the lower row.
+   Segment options get none: a wrapped segment's rows touch, so any halo would
+   cover the row above it. */
+@media (pointer: coarse) {
+  .rw-app .save-editor .btn.slim,
+  .rw-app .save-editor .cks-head,
+  .rw-app .save-editor .rm,
+  .rw-app .save-editor-switch-hit,
+  .rw-app .save-editor-toggle {
+    position: relative;
+  }
+  .rw-app .save-editor .btn.slim::after,
+  .rw-app .save-editor .cks-head::after,
+  .rw-app .save-editor-switch-hit::after,
+  .rw-app .save-editor-toggle::after {
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 44px;
+    content: "";
+    translate: 0 -50%;
+  }
+  .rw-app .save-editor .save-editor-candidate-list > .btn.slim.save-editor-candidate::after {
+    height: calc(100% + var(--sp-s));
+  }
+  /* The remove button sits in the card's top corner, against the panel's clipped
+     edge, so its square reaches down and inward instead of centring. */
+  .rw-app .save-editor .rm::after {
+    position: absolute;
+    top: -3px;
+    right: -7px;
+    width: 44px;
+    height: 44px;
+    content: "";
+  }
+  /* A field's Reset sits just above the field's control, so its halo grows
+     upward only, into the field's own top padding. */
+  .rw-app .save-editor .save-editor-field-head .save-editor-reset::after {
+    top: auto;
+    bottom: 0;
+    translate: none;
+  }
+}
+.rw-app .save-editor-toggle-mark {
+  display: block;
+  grid-area: 1 / 1;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--seam-strong);
+  border-radius: 50%;
+}
+.rw-app .save-editor-toggle.is-on {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--thread) 14%, var(--plate));
+  border-color: var(--thread);
+}
+.rw-app .save-editor-toggle.is-on .save-editor-toggle-mark {
+  background:
+    var(--thread)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%231c1206' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.3 2.4 2.4 4.6-5'/%3E%3C/svg%3E")
+    center / 12px no-repeat;
+  border-color: var(--thread);
+}
+.rw-app .save-editor-toggle.is-changed {
+  border-style: dashed;
+}
+/* A ring inside the border, so a written chip keeps the size of a pending one and its neighbours do not shift. */
+.rw-app .save-editor-toggle.is-written {
+  border-style: solid;
+  box-shadow: inset 0 0 0 1px var(--thread);
+}
+.rw-app .save-editor-toggle:has(input:focus-visible) {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+}
+.rw-app .save-editor-toggle:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+@media (hover: hover) {
+  .rw-app .save-editor-toggle:not(.is-on, :has(input:disabled)):hover {
+    border-color: var(--ink-3);
+  }
+}
+.rw-app .save-editor-toggle:not(.is-on, :has(input:disabled)):active {
+  background: var(--well);
+  border-color: var(--ink-3);
+}
+.rw-app .save-editor-toggle-label {
+  grid-area: 1 / 2;
+  overflow-wrap: anywhere;
+}
+.rw-app .save-editor-toggle-id {
+  grid-area: 1 / 3;
+  font-size: 0.66rem;
+  color: var(--ink-3);
+}
+.rw-app .save-editor-ledger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.rw-app .save-editor-chip {
+  display: inline-flex;
+  gap: var(--sp-s);
+  align-items: baseline;
+  min-width: 0;
+  padding: 2px 10px;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+  background: var(--well);
+  border: 1px solid var(--seam-soft);
+  border-radius: 999px;
+}
+.rw-app .save-editor-chip .mono {
+  color: var(--thread-text);
+}
+.rw-app .save-editor-preview {
+  padding: var(--sp-s) var(--sp-m);
+  margin-block-start: var(--sp-s);
+  font-size: 0.8rem;
+  color: var(--verified);
+  overflow-wrap: anywhere;
+  background: color-mix(in oklab, var(--verified) 8%, transparent);
+  border: 1px solid color-mix(in oklab, var(--verified) 35%, var(--seam));
+  border-radius: var(--r-s);
+}
+/* Testing is the second way to finish, so it sits beside the download at the same height. */
+.rw-app .save-editor-run-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-s);
+  margin-block-start: var(--sp-m);
+}
+/* `.btn` sits in a later layer and owns height and padding; min-height is the one size it leaves free. */
+.rw-app .save-editor-test {
+  min-height: 46px;
+}
+.rw-app .save-status {
+  display: inline-flex;
+  flex: 1 1 16rem;
+  gap: var(--sp-s);
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--ink-2);
+}
+.rw-app .save-status::before {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  content: "";
+  background: var(--care);
+  border-radius: 50%;
+}
+.rw-app .save-status.is-ready::before {
+  background: var(--offline-active);
+}
+.rw-app .save-status.is-failed::before {
+  background: var(--fault);
+}
+.rw-app .save-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  min-width: 0;
+  margin-block-start: var(--sp-m);
+}
+.rw-app .save-editor-replace {
+  display: grid;
+  gap: var(--sp-s);
+  min-width: 0;
+  padding: var(--sp-m);
+  margin-block-start: var(--sp-m);
+  background: var(--plate);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-m);
+}
+.rw-app .save-editor-replace-actions,
+.rw-app .save-editor-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  min-width: 0;
+}
+.rw-app .save-editor-confirm {
+  padding: var(--sp-s) var(--sp-m);
+  border: 1px solid var(--thread);
+  border-radius: var(--r-s);
+}
+@media (max-width: 720px) {
+  .rw-app .save-editor-run-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rw-app .save-editor-field {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rw-app .save-editor-field .save-editor-text,
+  .rw-app .save-editor-field .save-number,
+  .rw-app .save-editor-field .save-editor-readonly,
+  .rw-app .save-editor-field .save-editor-segment {
+    grid-column: 1 / -1;
+  }
+  .rw-app .save-editor-field-error {
+    grid-column: 1 / -1;
+  }
+  /* On a phone the head's parts join the row grid: Reset sits level with the label and the old value goes below the
+     control, so neither moves the control under the finger when an edit begins. */
+  .rw-app .save-editor-field-head,
+  .rw-app .save-editor-field-foot,
+  .rw-app .save-editor-field-foot.is-idle {
+    display: contents;
+  }
+  /* The idle Reset keeps its column, so the label wraps the same before and after an edit. */
+  .rw-app .save-editor-field-foot.is-idle .save-editor-reset {
+    visibility: hidden;
+  }
+  .rw-app .save-editor-field-head label {
+    grid-column: 1;
+  }
+  .rw-app .save-editor-description {
+    grid-column: 1 / -1;
+  }
+  /* Negative margins keep the 30px button from making the label row taller. */
+  .rw-app .save-editor-field-head .save-editor-reset {
+    grid-area: 1 / 2;
+    align-self: center;
+    margin-block: -8px;
+  }
+  .rw-app .save-editor-was {
+    grid-column: 1 / -1;
+    order: 1;
+  }
+  .rw-app .save-editor-warning,
+  .rw-app .save-editor-field-error {
+    order: 2;
+  }
+  .rw-app .save-editor-slots {
+    flex-direction: column;
+  }
+}

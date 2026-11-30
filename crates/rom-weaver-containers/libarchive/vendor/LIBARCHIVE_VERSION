@@ -1,0 +1,5 @@
+source: https://github.com/libarchive/libarchive
+ref: v3.8.7
+commit: ded82291ab41d5e355831b96b0e1ff49e24d8939
+manifest: vendor-patches/libarchive/manifest.json
+refreshed-by: scripts/vendor-dependencies.mjs

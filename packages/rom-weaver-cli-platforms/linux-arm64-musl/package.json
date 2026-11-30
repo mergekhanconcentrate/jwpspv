@@ -1,0 +1,46 @@
+{
+  "name": "@rom-weaver/linux-arm64-musl",
+  "version": "0.28.0",
+  "description": "Linux arm64 musl binary for rom-weaver",
+  "keywords": [
+    "chd",
+    "patch",
+    "rom",
+    "rvz",
+    "z3ds"
+  ],
+  "license": "AGPL-3.0-or-later",
+  "author": "Brandon Casey",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rom-weaver/rom-weaver.git",
+    "directory": "packages/rom-weaver-cli-platforms/linux-arm64-musl"
+  },
+  "funding": [
+    "https://github.com/sponsors/brandonocasey",
+    "https://ko-fi.com/brandonocasey"
+  ],
+  "bin": {
+    "rom-weaver": "bin/rom-weaver"
+  },
+  "files": [
+    "bin/rom-weaver",
+    "LICENSE",
+    "share/rom-weaver/identify/v1/**",
+    "CLI_NOTICE",
+    "third_party/licenses/**"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "libc": [
+    "musl"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

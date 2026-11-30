@@ -1,0 +1,156 @@
+# Cloudflare Pages redirect rules. One canonical origin: the bare apex.
+#
+# www is a separate origin, so serving the app there would give it its own
+# OPFS store and service worker - a user landing on www would see different
+# saved state than on the apex. Redirect instead of serving.
+#
+# That redirect is not here, and cannot be: a `_redirects` source matches a path,
+# never a hostname, and Cloudflare lists domain-level redirects as unsupported.
+# An `https://www.rom-weaver.com/* https://rom-weaver.com/:splat 301` line lived
+# here from v0.7.2 through v0.9.0 and never once fired - Pages skipped it as
+# invalid and www served the app directly, on its own origin, the whole time.
+#
+# It is a zone-level Single Redirect instead (dashboard: rom-weaver.com -> Rules
+# -> Redirect Rules, "www to apex"), matching on `http.host`, which is what this
+# file cannot do. The www DNS record stays, and stays proxied, or the name would
+# not resolve for that rule to catch.
+#
+# Path-level redirects belong here. A hostname one does not - it will be dropped
+# silently.
+
+# Documentation links printed by the CLI, and shipped in crate READMEs, point at
+# `/docs/...` here rather than a GitHub blob path. GitHub serves repo files with
+# no redirect mechanism at all, so a docs file that moves strands every released
+# binary that names it - the reason `docs/cli/reference.md` has to stay behind as
+# a stub for versions built before this. A site URL moves with a line in this
+# file instead.
+
+# Legacy workflow links MUST retain query strings and redirect directly.
+/apply /apply-rom-patches 301
+/apply/ /apply-rom-patches 301
+/apply.html /apply-rom-patches 301
+/apply/index.html /apply-rom-patches 301
+/apply.md /apply-rom-patches.md 301
+/apply-patch /apply-rom-patches 301
+/apply-patch/ /apply-rom-patches 301
+/apply-patch.html /apply-rom-patches 301
+/apply-patch/index.html /apply-rom-patches 301
+/apply-patch.md /apply-rom-patches.md 301
+/weave /weave-rom-patches 301
+/weave/ /weave-rom-patches 301
+/weave.html /weave-rom-patches 301
+/weave/index.html /weave-rom-patches 301
+/weave.md /weave-rom-patches.md 301
+/create /create-rom-patch 301
+/create/ /create-rom-patch 301
+/create.html /create-rom-patch 301
+/create/index.html /create-rom-patch 301
+/create.md /create-rom-patch.md 301
+/create-patch /create-rom-patch 301
+/create-patch/ /create-rom-patch 301
+/create-patch.html /create-rom-patch 301
+/create-patch/index.html /create-rom-patch 301
+/create-patch.md /create-rom-patch.md 301
+/identify /identify-rom 301
+/identify/ /identify-rom 301
+/identify.html /identify-rom 301
+/identify/index.html /identify-rom 301
+/identify.md /identify-rom.md 301
+/test /rom-emulator 301
+/test/ /rom-emulator 301
+/test.html /rom-emulator 301
+/test/index.html /rom-emulator 301
+/test.md /rom-emulator.md 301
+/trim /trim-rom 301
+/trim/ /trim-rom 301
+/trim.html /trim-rom 301
+/trim/index.html /trim-rom 301
+/trim.md /trim-rom.md 301
+/bundle /weave-rom-patches 301
+/bundle/ /weave-rom-patches 301
+/bundle.html /weave-rom-patches 301
+/bundle/index.html /weave-rom-patches 301
+/bundle.md /weave-rom-patches.md 301
+
+# `how-to/work-with-archives.md` was published at /docs/formats, one letter away
+# from the reference page at /docs/supported-formats. The guide now matches its
+# filename; the old slug keeps working here.
+/docs/formats /docs/work-with-archives 301
+/docs/formats/ /docs/work-with-archives 301
+/docs/formats.html /docs/work-with-archives 301
+/docs/test-roms /docs/play-roms 301
+/docs/test-roms/ /docs/play-roms 301
+/docs/test-roms.html /docs/play-roms 301
+
+/bundle-patches /weave-rom-patches 301
+/bundle-patches/ /weave-rom-patches 301
+/bundle-patches.html /weave-rom-patches 301
+/bundle-patches/index.html /weave-rom-patches 301
+/bundle-patches.md /weave-rom-patches.md 301
+
+# Renamed tool URLs MUST redirect to their canonical destinations.
+/apply-patches /apply-rom-patches 301
+/apply-patches/ /apply-rom-patches 301
+/apply-patches.html /apply-rom-patches 301
+/apply-patches/index.html /apply-rom-patches 301
+/apply-patches.md /apply-rom-patches.md 301
+/weave-patches /weave-rom-patches 301
+/weave-patches/ /weave-rom-patches 301
+/weave-patches.html /weave-rom-patches 301
+/weave-patches/index.html /weave-rom-patches 301
+/weave-patches.md /weave-rom-patches.md 301
+/save-editor /rom-save-editor 301
+/save-editor/ /rom-save-editor 301
+/save-editor.html /rom-save-editor 301
+/save-editor/index.html /rom-save-editor 301
+/save-editor.md /rom-save-editor.md 301
+/checksum /file-checksum 301
+/checksum/ /file-checksum 301
+/checksum.html /file-checksum 301
+/checksum/index.html /file-checksum 301
+/checksum.md /file-checksum.md 301
+/compress /compress-files 301
+/compress/ /compress-files 301
+/compress.html /compress-files 301
+/compress/index.html /compress-files 301
+/compress.md /compress-files.md 301
+/convert /convert-files 301
+/convert/ /convert-files 301
+/convert.html /convert-files 301
+/convert/index.html /convert-files 301
+/convert.md /convert-files.md 301
+/convert-rom /convert-files 301
+/convert-rom/ /convert-files 301
+/convert-rom.html /convert-files 301
+/convert-rom/index.html /convert-files 301
+/convert-rom.md /convert-files.md 301
+/extract /extract-files 301
+/extract/ /extract-files 301
+/extract.html /extract-files 301
+/extract/index.html /extract-files 301
+/extract.md /extract-files.md 301
+/test-rom /rom-emulator 301
+/test-rom/ /rom-emulator 301
+/test-rom.html /rom-emulator 301
+/test-rom/index.html /rom-emulator 301
+/test-rom.md /rom-emulator.md 301
+/play /rom-emulator 301
+/play/ /rom-emulator 301
+/play.html /rom-emulator 301
+/play/index.html /rom-emulator 301
+/play.md /rom-emulator.md 301
+/play-rom /rom-emulator 301
+/play-rom/ /rom-emulator 301
+/play-rom.html /rom-emulator 301
+/play-rom/index.html /rom-emulator 301
+/play-rom.md /rom-emulator.md 301
+/emulate /rom-emulator 301
+/emulate/ /rom-emulator 301
+/emulate.html /rom-emulator 301
+/emulate/index.html /rom-emulator 301
+/emulate.md /rom-emulator.md 301
+/emulator /rom-emulator 301
+/emulator/ /rom-emulator 301
+/emulator.html /rom-emulator 301
+/emulator/index.html /rom-emulator 301
+/emulator.md /rom-emulator.md 301

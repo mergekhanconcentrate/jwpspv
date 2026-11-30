@@ -1,0 +1,809 @@
+import {
+  ArrowLeft,
+  ChevronRight,
+  HardDrive,
+  Heart,
+  House,
+  Info,
+  Newspaper,
+  ScrollText,
+  Search,
+  Settings,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { appPathHref } from "../app-routes.ts";
+import { DocsNavigation } from "../docs-navigation.tsx";
+import { BrandMark } from "./brand-mark.tsx";
+import { FIND_SHORTCUT_HINT, FindPalette } from "./find-palette.tsx";
+import type { FindAction } from "../find-index.ts";
+import type { Localizer } from "../../presentation/localization/index.ts";
+import type { RomLookupSelection } from "../../public/react/use-rom-lookup.ts";
+import { useRomWeaverSettings, useUiLocalizer } from "../../public/react/settings-context.tsx";
+import type { ServiceWorkerStatus } from "../pwa/service-worker-cache-state.ts";
+import { Github } from "./shell-common.tsx";
+import type { NavGroup, NavSectionData, WorkflowTab } from "./shell-nav.tsx";
+import { MenuSheet, NAV_GROUP_TITLES, PhoneDock, SideNav, fullNameFor } from "./shell-nav.tsx";
+import { AccentTile, ProjectTiles, SettingsTile, ThemeTile } from "./menu-tools.tsx";
+import type { OfflineWarmupDisplayProgress, RuntimeState } from "./runtime-status.tsx";
+import {
+  BuildTag,
+  NewsDot,
+  HEADER_RUNTIME_MESSAGES,
+  RUNTIME_MESSAGES,
+  RuntimeGlyph,
+  StatusChip,
+  describeWarmupUnit,
+  guardExternalClick,
+  installingRuntimeLabel,
+  installingRuntimeWording,
+  offlineWarmupPercent,
+  resolveRuntimeState,
+  useHydratedServiceWorkerStatus,
+} from "./runtime-status.tsx";
+
+/** The extra name and dot a control labelled `name` carries while unread news waits. */
+const newsMark = (hasNews: boolean, localizer: Localizer, name: string) =>
+  hasNews ? { mark: <NewsDot />, title: localizer.message("ui.update.newSinceLastVisit", { name }) } : undefined;
+
+const isSheetTool = (tool: string | null) => tool === "theme:sheet" || tool === "accent:sheet";
+const DESKTOP_TOPBAR_NAV_IDS = new Set(["github", "settings", "status", "support"]);
+
+const Masthead = ({
+  channelBadge,
+  commitsSinceVersion,
+  onAccentChange,
+  tabs,
+  currentTab,
+  docsSlug = "docs",
+  dirty,
+  hasNews = false,
+  homeHref,
+  onSelectTab,
+  onOpenWhatsNew,
+  onOpenAbout,
+  onOpenSupport,
+  onOpenLog,
+  onOpenStatus,
+  onOpenStorage,
+  onPreloadLog,
+  onOpenSettings,
+  onOpenSettingsField,
+  onIdentifyQuery,
+  serviceWorkerStatus,
+  offlineProgress = null,
+  previewRuntimeState = null,
+  previewPhoneOverlay = false,
+  previewVersionStatus = false,
+  confirmExternalNavigation,
+  supportHref,
+  githubHref,
+  updateReady = false,
+  version,
+  versionTitle,
+}: {
+  /** Deploy channel marker; empty on production, which wears the plain brand. */
+  channelBadge?: string;
+  commitsSinceVersion?: number | null;
+  onAccentChange?: (accent: string) => void;
+  tabs: WorkflowTab[];
+  currentTab: string;
+  docsSlug?: string;
+  dirty?: boolean;
+  /** Unread news: marks the version chip and the What's new entry. */
+  hasNews?: boolean;
+  /** Base URL of the app's Home route. */
+  homeHref: string;
+  onSelectTab: (id: string) => void;
+  onOpenWhatsNew: () => void;
+  onOpenAbout?: () => void;
+  /** Opens the support dialog; the support href stays for modified clicks. */
+  onOpenSupport?: () => void;
+  onOpenLog: () => void;
+  onOpenStatus: () => void;
+  onOpenStorage?: () => void;
+  onPreloadLog?: () => void;
+  onOpenSettings: () => void;
+  /** Find's deep link into one settings field; falls back to plain Settings. */
+  onOpenSettingsField?: (fieldId: string) => void;
+  /** Send a Find title or checksum result to the Identify workflow. */
+  onIdentifyQuery?: (selection: RomLookupSelection) => void;
+  serviceWorkerStatus?: ServiceWorkerStatus | null;
+  offlineProgress?: OfflineWarmupDisplayProgress | null;
+  previewRuntimeState?: RuntimeState | null;
+  previewPhoneOverlay?: boolean;
+  previewVersionStatus?: boolean;
+  confirmExternalNavigation?: (href: string) => Promise<boolean>;
+  supportHref?: string;
+  githubHref?: string;
+  updateReady?: boolean;
+  version?: string;
+  versionTitle?: string;
+}) => {
+  const settings = useRomWeaverSettings();
+  const localizer = useUiLocalizer();
+  const alphaToolsEnabled = settings.alphaToolsEnabled !== false;
+  /* Keyed by kind AND copy: the same viewport now shows the pair twice - the
+     chrome copy and the one inside the navigation - and a key of "theme" alone
+     would open both menus from one press. */
+  const [openTool, setOpenTool] = useState<string | null>(null);
+  /* The control that opened the popover, so Escape returns focus to it. Several
+     copies of the pair are in the DOM at once, so the DOM cannot say which one
+     the user actually used. */
+  const openToolRef = useRef<HTMLButtonElement | null>(null);
+  const toggleTool = (key: string, button: HTMLButtonElement | null) => {
+    openToolRef.current = button;
+    setOpenTool((open) => (open === key ? null : key));
+  };
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuMounted, setMenuMounted] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  /* Find opens from the top bar on desktop. The phone has no Find trigger:
+     its Find box lives at the foot of the Menu sheet. */
+  const findTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const navLabel = localizer.message("ui.nav.primary");
+
+  /* The prerendered shell omits disabled alpha rows, except the current page's own.
+     The setting is client-only, so enabled rows mount after hydration. */
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const alphaVisible = hydrated && alphaToolsEnabled;
+  // Find honours the alpha-tools setting the way the nav does. It never renders
+  // before hydration, so it can read the setting directly.
+  const findSources = useMemo(
+    () => ({
+      baseHref: homeHref,
+      supportHref,
+      githubHref,
+      tabs: tabs.filter((tab) => alphaToolsEnabled || !tab.alpha),
+    }),
+    [alphaToolsEnabled, supportHref, githubHref, homeHref, tabs],
+  );
+  const closeFind = useCallback(() => setFindOpen(false), []);
+  /* Menu opens for browsing, so the keyboard stays down; the Find shortcut
+     asks for the box. iOS raises the keyboard only for a focus made inside the
+     keypress, on a field that is already rendered, so the sheet MUST commit
+     before this returns. */
+  const openTools = useCallback((focusFind: boolean) => {
+    flushSync(() => {
+      setFindOpen(false);
+      setMenuMounted(true);
+      setMenuOpen(true);
+    });
+    if (focusFind) document.querySelector<HTMLInputElement>("#menu-sheet .find-input")?.focus();
+  }, []);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  /* Desktop docs pages stack the docs navigation over the tool rail; the arrow
+     rolls it back without leaving the page. */
+  const [railLevel, setRailLevel] = useState(railLevelFor(currentTab));
+  useEffect(() => {
+    if (currentTab !== "docs") {
+      setRailLevel("tools");
+      return;
+    }
+    // Coming from a tool, the docs level mounts rolled back; opening it two frames
+    // later, after its closed position has been styled, lets the slide play.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setRailLevel("docs"));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [currentTab]);
+  const showRailLevel = useCallback((level: "docs" | "tools") => {
+    flushSync(() => setRailLevel(level));
+    // The control that was pressed is now hidden, so focus moves to its counterpart.
+    // Without preventScroll the focus would scroll the level away from the current guide.
+    document
+      .querySelector<HTMLElement>(level === "docs" ? ".docs-rail-back" : "#tools-docs")
+      ?.focus({ preventScroll: true });
+  }, []);
+  const menuRoute = useRef(`${currentTab}:${docsSlug}`);
+  useEffect(() => {
+    const route = `${currentTab}:${docsSlug}`;
+    if (menuRoute.current === route) return;
+    menuRoute.current = route;
+    setMenuOpen(false);
+  }, [currentTab, docsSlug]);
+  useEffect(() => {
+    if (currentTab !== "docs") return;
+    const desktop = window.matchMedia("(min-width: 1000px)");
+    const closeDesktopMenu = () => {
+      if (desktop.matches) {
+        setMenuOpen(false);
+      }
+    };
+    desktop.addEventListener("change", closeDesktopMenu);
+    return () => desktop.removeEventListener("change", closeDesktopMenu);
+  }, [currentTab]);
+  const onFindAction = (action: FindAction) => {
+    if (action.type === "view") onSelectTab(action.view);
+    else if (action.type === "identify") onIdentifyQuery?.(action.selection);
+    else if (action.type === "settings") {
+      if (action.fieldId && onOpenSettingsField) onOpenSettingsField(action.fieldId);
+      else onOpenSettings();
+    } else if (action.type === "status") onOpenStatus();
+    else if (action.type === "storage") (onOpenStorage ?? onOpenLog)();
+    else if (action.type === "logs") onOpenLog();
+    else if (action.type === "changelog") onSelectTab("whats-new");
+    else if (action.type === "support") onOpenSupport?.();
+    else if (action.type === "external") openExternalFromFind(action.href, confirmExternalNavigation);
+  };
+  // `/` from anywhere outside a text field, plus the ⌘K / Ctrl+K alias.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey) return;
+      const modified = event.metaKey || event.ctrlKey;
+      const chord = modified && !event.shiftKey && event.key.toLowerCase() === "k";
+      const slash = !modified && event.key === "/" && !isTextEntryTarget(event.target);
+      if (!(chord || slash)) return;
+      // A modal dialog makes the shell inert; the shortcut must not open a
+      // palette nobody can reach behind its backdrop.
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      // Below the threshold the top bar is hidden and Find lives in Menu, so
+      // the shortcut opens Menu; Escape then has a visible trigger to return to.
+      if (window.matchMedia("(max-width: 999px)").matches) {
+        if (document.getElementById("menu-sheet")?.hidden === false) setMenuOpen(false);
+        else openTools(true);
+        return;
+      }
+      setMenuOpen(false);
+      setFindOpen((open) => !open);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [openTools]);
+
+  /* The sheet covers the page and its scrim blocks pointer input, so the
+     keyboard has to agree: what the sheet covers goes inert while it is open,
+     or Tab walks into controls nobody can see or click. The dock stays live
+     because its Menu button is what closes the sheet again, and the scrim is a
+     close control in its own right. Only attributes set here are cleared, so a
+     dialog that inerted the same node keeps its own. */
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const sheet = document.getElementById("menu-sheet");
+    const covered = Array.from(sheet?.parentElement?.children ?? []).filter(
+      (node) => node !== sheet && !node.matches(".dock, .scrim") && !node.hasAttribute("inert"),
+    );
+    for (const node of covered) node.setAttribute("inert", "");
+    return () => {
+      for (const node of covered) node.removeAttribute("inert");
+    };
+  }, [menuOpen]);
+
+  /* The on-screen keyboard covers the dock without resizing the layout
+     viewport on iOS, so the sheet reads the visual viewport and sits on top of
+     the keyboard instead of behind it. */
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!(menuOpen && viewport)) return undefined;
+    const root = document.documentElement;
+    const update = () => {
+      const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      root.style.setProperty("--keyboard-inset", `${Math.round(covered)}px`);
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+      root.style.removeProperty("--keyboard-inset");
+    };
+  }, [menuOpen]);
+
+  // Pointer-down rather than click so a press that starts outside dismisses
+  // before the target's own handler runs.
+  useEffect(() => {
+    if (!openTool) return undefined;
+    /* Scoped to the anchor, not to one cluster: the appearance tiles render in
+       several places and a press inside the copy the current layout shows would
+       otherwise count as "outside", closing the popover on pointerdown so the
+       click never reached the choice. */
+    const dismiss = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest(".tool-anchor")) return;
+      setOpenTool(null);
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpenTool(null);
+      openToolRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [openTool]);
+
+  const hydratedStatus = useHydratedServiceWorkerStatus(serviceWorkerStatus);
+  const runtimeState =
+    previewRuntimeState ??
+    resolveRuntimeState(hydratedStatus, updateReady, offlineProgress, settings.offlineCopyEnabled);
+  /* The chip prints the percent in its own tabular-numeral span, so the visible
+     wording stays percent-free; only the accessible name, which replaces the
+     whole chip rather than adding to it, carries the number. */
+  const runtimeLabel =
+    runtimeState === "installing"
+      ? installingRuntimeWording(localizer, offlineProgress)
+      : localizer.message(RUNTIME_MESSAGES[runtimeState].label);
+  const headerRuntimeLabel = localizer.message(HEADER_RUNTIME_MESSAGES[runtimeState]);
+  const runtimeSpokenLabel =
+    runtimeState === "installing" ? installingRuntimeLabel(localizer, offlineProgress) : runtimeLabel;
+  const runtimePercent = runtimeState === "installing" ? offlineWarmupPercent(offlineProgress) : null;
+  const runtimeDetail = runtimeState === "installing" ? describeWarmupUnit(localizer, offlineProgress) : null;
+  /* A middle dot, not a second colon: the installing wording already ends in
+     ": <percent>%", and "copy: 25%: EmulatorJS file x" reads as one broken list. */
+  const runtimeTitle = runtimeDetail ? `${runtimeSpokenLabel} · ${runtimeDetail}` : runtimeSpokenLabel;
+
+  const githubBaseHref = githubHref ? `${githubHref.replace(/\/$/, "")}/` : undefined;
+  const openStorage = onOpenStorage ?? onOpenLog;
+
+  /* One description of the nav, rendered by the sidebar and by the phone menu.
+     Both layouts MUST carry every destination under the same headings. */
+  const sections: NavSectionData[] = useMemo(() => {
+    const workflowGroup = (group: NavGroup): NavSectionData => ({
+      entries: tabs
+        // Keep the current alpha page in the nav while the setting is off.
+        .filter((tab) => tab.group === group && (!tab.alpha || alphaVisible || tab.id === currentTab))
+        .map((tab) => ({
+          alpha: tab.alpha,
+          beta: tab.beta,
+          current: tab.id === currentTab && (tab.id !== "docs" || docsSlug === "docs"),
+          href: tab.href,
+          icon: tab.icon,
+          id: tab.id,
+          label: tab.railLabel ?? tab.label,
+          onSelect: tab.id === "docs" && currentTab === "docs" ? undefined : () => onSelectTab(tab.id),
+          title: fullNameFor(tab),
+        })),
+      id: group,
+      title: localizer.message(NAV_GROUP_TITLES[group]),
+    });
+    const device: NavSectionData = {
+      /* The settings console's own order, so the group reads like its tab bar. */
+      entries: [
+        {
+          icon: <Settings aria-hidden="true" />,
+          id: "settings",
+          label: localizer.message("ui.settings.title"),
+          onSelect: onOpenSettings,
+        },
+        {
+          /* The parser-time resolver in `index.html` MUST rewrite this
+             glyph along with the status chips, or hydration mismatches. */
+          icon: (
+            <span className="nav-runtime" data-sw={runtimeState}>
+              <RuntimeGlyph percent={runtimePercent} state={runtimeState} />
+            </span>
+          ),
+          id: "status",
+          label: localizer.message("ui.console.offline"),
+          onSelect: onOpenStatus,
+          shortLabel: localizer.message("ui.status.offline"),
+        },
+        {
+          icon: <HardDrive aria-hidden="true" />,
+          id: "storage",
+          label: localizer.message("ui.console.storage"),
+          onSelect: openStorage,
+          shortLabel: localizer.message("ui.log.tabStorage"),
+        },
+        {
+          icon: <ScrollText aria-hidden="true" />,
+          id: "logs",
+          label: localizer.message("ui.log.tabLogs"),
+          onSelect: onOpenLog,
+        },
+        ...(onOpenAbout
+          ? [
+              {
+                icon: <Info aria-hidden="true" />,
+                id: "about",
+                label: localizer.message("ui.console.about"),
+                onSelect: onOpenAbout,
+              },
+            ]
+          : []),
+      ],
+      id: "device",
+      title: localizer.message("ui.tools.app"),
+    };
+    const project = workflowGroup("project");
+    project.entries.unshift({
+      current: currentTab === "home",
+      href: homeHref,
+      icon: <House aria-hidden="true" />,
+      id: "home",
+      label: localizer.message("ui.nav.homeShort"),
+      onSelect: () => onSelectTab("home"),
+    });
+    const whatsNewLabel = localizer.message("ui.update.whatsNew");
+    const whatsNewNews = newsMark(hasNews, localizer, whatsNewLabel);
+    project.entries.push({
+      current: currentTab === "whats-new",
+      href: appPathHref("whats-new", homeHref),
+      icon: <Newspaper aria-hidden="true" />,
+      id: "whats-new",
+      label: whatsNewLabel,
+      onSelect: () => onSelectTab("whats-new"),
+      title: whatsNewNews?.title,
+      trailing: whatsNewNews?.mark,
+    });
+    if (githubHref) {
+      project.entries.push({
+        external: true,
+        href: githubHref,
+        icon: <Github aria-hidden="true" />,
+        id: "github",
+        label: localizer.message("ui.tools.githubShort"),
+        onExternalClick: (event) => guardExternalClick(event, githubHref, confirmExternalNavigation),
+        title: localizer.message("ui.tools.github"),
+      });
+    }
+    if (supportHref) {
+      project.entries.push({
+        className: "nav-support",
+        href: supportHref,
+        icon: <Heart aria-hidden="true" />,
+        id: "support",
+        label: localizer.message("ui.footer.donate"),
+        onSelect: onOpenSupport,
+        shortLabel: localizer.message("ui.footer.donateShort"),
+      });
+    }
+    return [project, workflowGroup("patches"), workflowGroup("roms"), workflowGroup("files"), device];
+  }, [
+    alphaVisible,
+    confirmExternalNavigation,
+    currentTab,
+    supportHref,
+    docsSlug,
+    githubHref,
+    hasNews,
+    homeHref,
+    localizer,
+    onOpenAbout,
+    onOpenSupport,
+    onOpenLog,
+    onOpenSettings,
+    onOpenStatus,
+    onSelectTab,
+    openStorage,
+    runtimePercent,
+    runtimeState,
+    tabs,
+  ]);
+
+  // The sidebar's Docs row opens the nested docs navigation; desktop top-bar controls stay out of the rail.
+  const railSections: NavSectionData[] = useMemo(
+    () =>
+      sections.map((section) => ({
+        ...section,
+        entries: section.entries
+          .filter((entry) => !DESKTOP_TOPBAR_NAV_IDS.has(entry.id))
+          .map((entry) => {
+            if (entry.id !== "docs") return entry;
+            const onDocs = currentTab === "docs";
+            return {
+              ...entry,
+              current: onDocs ? "location" : entry.current,
+              onSelect: onDocs ? () => showRailLevel("docs") : entry.onSelect,
+              trailing: <ChevronRight aria-hidden="true" className="nav-row-drill" />,
+            };
+          }),
+      })),
+    [currentTab, showRailLevel, sections],
+  );
+  // Desktop only: phones reach the docs through the docs bar above the dock.
+  const docsSections: NavSectionData[] = [
+    {
+      id: "docs-head",
+      title: "",
+      entries: [],
+      content: (
+        <div className="docs-rail-head">
+          <button
+            aria-label={localizer.message("ui.docs.backToTools")}
+            className="docs-rail-back"
+            onClick={() => showRailLevel("tools")}
+            title={localizer.message("ui.docs.backToTools")}
+            type="button"
+          >
+            <ArrowLeft aria-hidden="true" />
+          </button>
+          <p className="docs-rail-title">
+            {tabs.find((tab) => tab.id === "docs")?.icon}
+            {localizer.message("ui.nav.docs")}
+          </p>
+        </div>
+      ),
+    },
+    {
+      id: "docs",
+      title: "",
+      entries: [],
+      content: <DocsNavigation currentSlug={docsSlug} overviewId="tab-docs" />,
+    },
+  ];
+  // No alpha workflow claims a dock slot, so the dock needs no reveal pass.
+  const dockTabs = tabs.filter((tab) => tab.dock && !tab.alpha);
+  const menuLabel = localizer.message("ui.tools.menu");
+  const buildTag = version ? (
+    <BuildTag
+      channelBadge={channelBadge}
+      commitsSinceVersion={commitsSinceVersion}
+      confirmExternalNavigation={confirmExternalNavigation}
+      dirty={dirty}
+      githubBaseHref={githubBaseHref}
+      hasNews={hasNews}
+      localizer={localizer}
+      onOpenWhatsNew={onOpenWhatsNew}
+      version={version}
+      versionTitle={versionTitle}
+    />
+  ) : null;
+  const headerStatus = (
+    <StatusChip
+      iconOnly
+      label={runtimeLabel}
+      onOpenStatus={() => {
+        closeMenu();
+        onOpenStatus();
+      }}
+      percent={runtimePercent}
+      state={runtimeState}
+      title={runtimeTitle}
+    />
+  );
+  const buildFacts = (
+    <span className="build-facts">
+      {buildTag}
+      {previewVersionStatus ? (
+        <span className="build-runtime">
+          <StatusChip
+            label={headerRuntimeLabel}
+            onOpenStatus={() => {
+              closeMenu();
+              onOpenStatus();
+            }}
+            percent={runtimePercent}
+            state={runtimeState}
+            title={runtimeTitle}
+          />
+        </span>
+      ) : null}
+    </span>
+  );
+  /* Theme, accent, and settings appear in the chrome (the top bar on desktop,
+     the brand row on the phone) and again inside navigation, so each copy owns
+     its own popover key and radio group name. */
+  const appearanceTiles = (scope: string, navRow = false) => (
+    <>
+      <ThemeTile
+        localizer={localizer}
+        navRow={navRow}
+        onToggle={(button) => toggleTool(`theme:${scope}`, button)}
+        open={openTool === `theme:${scope}`}
+      />
+      <AccentTile
+        localizer={localizer}
+        name={`shell-accent-${scope}`}
+        navRow={navRow}
+        onChange={(accent) => onAccentChange?.(accent)}
+        onToggle={(button) => toggleTool(`accent:${scope}`, button)}
+        open={openTool === `accent:${scope}`}
+      />
+    </>
+  );
+  const settingsTile = (
+    <SettingsTile
+      localizer={localizer}
+      onOpenSettings={() => {
+        closeMenu();
+        onOpenSettings();
+      }}
+    />
+  );
+  const toolRail = (idPrefix?: string) => (
+    <SideNav idPrefix={idPrefix} localizer={localizer} navLabel={navLabel} sections={railSections} />
+  );
+  const projectTiles = (
+    <ProjectTiles
+      confirmExternalNavigation={confirmExternalNavigation}
+      supportHref={supportHref}
+      githubHref={githubHref}
+      localizer={localizer}
+      onOpenSupport={onOpenSupport}
+    />
+  );
+
+  return (
+    <>
+      <a className="skip-link" href="#main-content">
+        {localizer.message("ui.common.skipToMain")}
+      </a>
+      {/* One banner for the whole chrome. It is `display: contents` on desktop,
+          so the identity block and the top bar each land in their own grid cell
+          while staying inside a single landmark - two `header` elements at this
+          level would leave the page with two banners. */}
+      <header className="shell-banner">
+        {/* One column on desktop, one page header on the phone. */}
+        <div className="side-col">
+          <div className="shell-head">
+            <div className="shell-head-top">
+              <span className="brand">
+                {/* The wordmark link below is the one labelled home link; the mark is a
+                    pointer-only duplicate, hidden from assistive tech and the tab order. */}
+                <span aria-hidden="true" className="brand-mark-wrap">
+                  <a className="brand-mark-link" href={homeHref} tabIndex={-1}>
+                    <BrandMark />
+                  </a>
+                </span>
+                <span className="brand-copy">
+                  <a aria-label={localizer.message("ui.nav.home")} className="brand-word-link" href={homeHref}>
+                    <span className="brand-word">
+                      rom<span className="brand-hy">-</span>
+                      <b>weaver</b>
+                    </span>
+                  </a>
+                  {previewVersionStatus ? null : buildFacts}
+                </span>
+                {previewVersionStatus ? <span className="title-build-row">{buildFacts}</span> : null}
+              </span>
+              {/* The phone header keeps only the status and Settings; project links, theme and
+                  accent live in the menu sheet, where each has room for a real touch target. */}
+              <div className="shell-head-tools">
+                <span className="phone-runtime header-runtime">{headerStatus}</span>
+                {settingsTile}
+              </div>
+            </div>
+          </div>
+          {/* Desktop: every destination the app has, named, in one column. */}
+          {currentTab === "docs" ? (
+            <aside className="side-rail docs-rail" data-level={railLevel}>
+              <div className="rail-level rail-level-docs">
+                <SideNav localizer={localizer} navLabel={navLabel} sections={docsSections} />
+              </div>
+              <div className="rail-level rail-level-tools">{toolRail("tools-")}</div>
+            </aside>
+          ) : (
+            <aside className="side-rail">{toolRail()}</aside>
+          )}
+        </div>
+        {/* Desktop top bar: the one box that reaches everything, and the controls
+          that change this browser rather than the app. No destinations, so
+          nothing in the app is listed in two navigations. */}
+        <div className="topbar">
+          <div className="topbar-find-wrap">
+            <button
+              aria-controls="find-palette"
+              aria-expanded={findOpen}
+              aria-haspopup="dialog"
+              aria-keyshortcuts="/ Control+K Meta+K"
+              className="topbar-find"
+              onClick={() => setFindOpen((open) => !open)}
+              ref={findTriggerRef}
+              type="button"
+            >
+              <Search aria-hidden="true" />
+              <span className="topbar-find-text">{localizer.message("ui.find.placeholder")}</span>
+              <kbd>{FIND_SHORTCUT_HINT}</kbd>
+            </button>
+            <FindPalette
+              localizer={localizer}
+              onAction={onFindAction}
+              onClose={closeFind}
+              open={findOpen}
+              sources={findSources}
+              triggerRef={findTriggerRef}
+            />
+          </div>
+          <div className="topbar-tools">
+            {projectTiles}
+            <span aria-hidden="true" className="tool-separator" />
+            <span className="desktop-runtime header-runtime">{headerStatus}</span>
+            {appearanceTiles("desktop")}
+            {settingsTile}
+          </div>
+        </div>
+      </header>
+      {previewPhoneOverlay ? (
+        <span className="phone-overlay-runtime" data-sw={runtimeState} hidden={menuOpen || findOpen}>
+          <StatusChip
+            label={runtimeLabel}
+            onOpenStatus={() => {
+              closeMenu();
+              onOpenStatus();
+            }}
+            percent={runtimePercent}
+            state={runtimeState}
+            title={runtimeTitle}
+          />
+        </span>
+      ) : null}
+      <PhoneDock
+        closeLabel={localizer.message("ui.common.close")}
+        current={currentTab}
+        menuControls="menu-sheet"
+        menuLabel={menuLabel}
+        menuNews={newsMark(hasNews, localizer, menuLabel)}
+        menuOpen={menuOpen}
+        navLabel={navLabel}
+        onSelect={onSelectTab}
+        onToggleMenu={() => {
+          setFindOpen(false);
+          onPreloadLog?.();
+          if (menuOpen) setMenuOpen(false);
+          else openTools(false);
+        }}
+        tabs={dockTabs}
+        triggerRef={menuTriggerRef}
+      />
+      {/* The parser-time resolver runs here, after the identity slots exist. */}
+      <span className="shell-identity" hidden />
+      <MenuSheet
+        appearance={appearanceTiles("sheet", true)}
+        localizer={localizer}
+        onClose={closeMenu}
+        open={menuOpen}
+        opened={menuMounted}
+        search={
+          <FindPalette
+            embedded
+            localizer={localizer}
+            onAction={onFindAction}
+            onClose={closeMenu}
+            open={menuOpen}
+            sources={findSources}
+            triggerRef={menuTriggerRef}
+          />
+        }
+        sections={[
+          ...sections.filter((section) => section.id !== "project" && section.id !== "device"),
+          ...sections.filter((section) => section.id === "project"),
+          ...sections.filter((section) => section.id === "device"),
+        ]}
+        toolOpen={isSheetTool(openTool)}
+        triggerRef={menuTriggerRef}
+      />
+      {/* A real button, so the backdrop is dismissable by keyboard too and
+          carries a name rather than being an unlabelled click surface. */}
+      <button
+        aria-label={localizer.message("ui.common.close")}
+        className="scrim"
+        hidden={!menuOpen}
+        onClick={closeMenu}
+        type="button"
+      />
+    </>
+  );
+};
+
+/** The desktop rail starts on the docs level only on a docs page. */
+const railLevelFor = (tab: string): "docs" | "tools" => (tab === "docs" ? "docs" : "tools");
+
+/** `/` MUST keep typing into a field; only a bare `/` on the page opens Find. */
+const isTextEntryTarget = (target: EventTarget | null) => {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return (
+    target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
+  );
+};
+
+/** Find's external rows open like the nav links: guarded when a job is running. */
+const openExternalFromFind = (href: string, confirmExternalNavigation?: (href: string) => Promise<boolean>) => {
+  if (!confirmExternalNavigation) {
+    window.open(href, "_blank", "noopener,noreferrer");
+    return;
+  }
+  void confirmExternalNavigation(href).then((accepted) => {
+    if (accepted) window.open(href, "_blank", "noopener,noreferrer");
+  });
+};
+
+export { Masthead };

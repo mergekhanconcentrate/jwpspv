@@ -1,0 +1,796 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+//! Shared dry-run planning for commands that do not have a command-specific
+//! planner. Plans validate inputs without publishing output files or downloading
+//! remote sources.
+
+use super::*;
+
+/// What a dry-run plan reports beyond the command, family, and label.
+#[derive(Default)]
+struct PlanReportOptions {
+    writes: Vec<String>,
+    downloads: Vec<String>,
+    notes: Vec<String>,
+    read_only: bool,
+    /// An extra `details` entry keyed by the command name.
+    command_details: Option<(&'static str, Value)>,
+    warnings: Vec<String>,
+}
+
+impl CliApp {
+    /// Return a terminal plan for commands whose normal path can mutate data.
+    /// `compress`, `trim`, and the ordinary `patch apply` path keep their
+    /// existing detailed planners.
+    pub(super) fn plan_dry_run(&self, command: &Commands) -> Option<AppRunOutcome> {
+        match command {
+            // Save writes render their field-level preview and integrity summary.
+            // The shared planner MUST NOT intercept them.
+            Commands::Compress(_)
+            | Commands::Trim(_)
+            | Commands::Save(SaveCommands::Set(_) | SaveCommands::Create(_)) => None,
+            Commands::Patch(PatchCommands::Apply(args)) if Self::plain_patch_plan(args) => None,
+            Commands::Patch(PatchCommands::Apply(args)) => {
+                Some(self.plan_patch_apply_dry_run(args))
+            }
+            Commands::Probe(args) => {
+                Some(self.plan_read_only_input("probe", OperationFamily::Command, &args.input))
+            }
+            Commands::Checksum(args) => {
+                // Check every input in order, as the real run reads them.
+                let unreadable = std::iter::once(&args.input)
+                    .chain(&args.more_inputs)
+                    .find_map(|input| {
+                        self.plan_readable_file("checksum", OperationFamily::Command, input)
+                    });
+                Some(unreadable.unwrap_or_else(|| self.read_only_dry_run("checksum")))
+            }
+            Commands::Cheat(args) => {
+                Some(self.plan_read_only_input("cheat", OperationFamily::Patch, &args.input))
+            }
+            Commands::Save(
+                SaveCommands::Identify(SaveIdentifyCommand { input, .. })
+                | SaveCommands::Inspect(SaveInspectCommand { input, .. })
+                | SaveCommands::Get(SaveGetCommand { input, .. })
+                | SaveCommands::ExportSchema(SaveExportSchemaCommand {
+                    input: Some(input), ..
+                }),
+            ) => Some(self.plan_read_only_input(
+                Self::command_name(command),
+                OperationFamily::Save,
+                input,
+            )),
+            Commands::Patch(PatchCommands::Validate(args)) => {
+                Some(self.plan_patch_validate_dry_run(args))
+            }
+            Commands::Extract(args) => Some(self.plan_extract_dry_run(args)),
+            Commands::Ingest(args) => Some(self.plan_ingest_dry_run(args)),
+            Commands::Patch(PatchCommands::Create(args)) => {
+                Some(self.plan_patch_create_dry_run(args))
+            }
+            Commands::Bundle(WeaveCommands::Create(args)) => {
+                Some(self.plan_weave_create_dry_run(args))
+            }
+            Commands::Bundle(WeaveCommands::Parse(args)) => {
+                Some(self.plan_weave_parse_dry_run(args))
+            }
+            Commands::Tools(ToolsCommands::PpfUndo(args)) => Some(self.plan_ppf_undo_dry_run(args)),
+            Commands::Tools(ToolsCommands::Msu1(args)) => Some(self.plan_msu1_dry_run(args)),
+            Commands::Tools(ToolsCommands::Lpl(args)) => Some(self.plan_lpl_dry_run(args)),
+            Commands::Setup(args) => Some(self.plan_setup_dry_run(args)),
+            Commands::Identify(args) => Some(self.plan_identify_dry_run(args)),
+            Commands::Playlist(args) => Some(self.plan_playlist_dry_run(args)),
+            _ => Some(self.read_only_dry_run(Self::command_name(command))),
+        }
+    }
+
+    /// A plain apply already resolves its complete output/compression plan
+    /// without network or persistent writes. More indirect forms are planned
+    /// here before weave loading can download or extract a member.
+    fn plain_patch_plan(args: &PatchApplyCommand) -> bool {
+        args.bundle.is_none()
+            && (!args.patches.is_empty() || !args.codes.is_empty())
+            && args.emit_bundle.is_none()
+            && !args.tui
+            && !args.patches.iter().any(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("dcp"))
+            })
+    }
+
+    pub(super) fn plan_patch_apply_dry_run(&self, args: &PatchApplyCommand) -> AppRunOutcome {
+        let command = "patch-apply";
+        if let Some(outcome) = self.plan_readable_file(command, OperationFamily::Patch, &args.input)
+        {
+            return outcome;
+        }
+        for patch in &args.patches {
+            if let Some(outcome) = self.plan_readable_file(command, OperationFamily::Patch, patch) {
+                return outcome;
+            }
+        }
+        let mut downloads = Vec::new();
+        if let Some(weave) = &args.bundle {
+            if let Some(url) = super::weave_apply::weave_ref_as_url(weave) {
+                downloads.push(url.to_string());
+            } else if let Some(outcome) =
+                self.plan_readable_file(command, OperationFamily::Patch, weave)
+            {
+                return outcome;
+            }
+        }
+        let mut writes = args
+            .output
+            .as_ref()
+            .map(|path| vec![path.display().to_string()])
+            .unwrap_or_default();
+        if let Some(weave) = &args.emit_bundle {
+            writes.push(weave.display().to_string());
+        }
+        let mut options = PlanReportOptions {
+            writes,
+            downloads,
+            notes: vec![
+                "weave contents, archive members, and remote sources are not resolved during dry run"
+                    .to_string(),
+            ],
+            ..PlanReportOptions::default()
+        };
+        if let Err(error) = Self::plan_apply_msu1_dry_run(args, &mut options) {
+            let report = OperationReport::failed_with_error(
+                OperationFamily::Patch,
+                None,
+                "validate",
+                error,
+                None,
+            );
+            return self.finish(command, report);
+        }
+        self.plan_report(
+            command,
+            OperationFamily::Patch,
+            "dry run: would resolve the patch weave or source; nothing written",
+            options,
+        )
+    }
+
+    /// Add the `--msu1` copies to an apply plan. A pack that cannot be read fails the plan, as
+    /// it fails the apply; one that cannot be copied is a warning. Without an `-o` file, the
+    /// output name is not resolved here, so the plan only notes the copy.
+    fn plan_apply_msu1_dry_run(
+        args: &PatchApplyCommand,
+        options: &mut PlanReportOptions,
+    ) -> Result<()> {
+        let Some(pack) = Self::read_apply_msu1_pack(&args.msu1)? else {
+            return Ok(());
+        };
+        let Some(rom) = args.output.as_deref().filter(|path| !path.is_dir()) else {
+            options.notes.push(
+                "--msu1 copies the pack beside the output file, which dry run does not resolve without an -o file"
+                    .to_string(),
+            );
+            return Ok(());
+        };
+        match super::msu1::plan_apply_msu1_copy(&pack, Some(rom), args.force) {
+            Ok(plan) => {
+                options.writes.extend(
+                    plan.target_paths()
+                        .iter()
+                        .map(|path| path.display().to_string()),
+                );
+                options.warnings.extend(plan.warnings());
+                options.command_details = Some(("msu1", json!(plan)));
+            }
+            Err(warning) => options.warnings.push(warning),
+        }
+        Ok(())
+    }
+
+    fn plan_extract_dry_run(&self, args: &ExtractCommand) -> AppRunOutcome {
+        let command = "extract";
+        if let Some(outcome) =
+            self.plan_readable_file(command, OperationFamily::Container, &args.input)
+        {
+            return outcome;
+        }
+        self.plan_succeeded(
+            command,
+            OperationFamily::Container,
+            "dry run: would extract matching entries; nothing written",
+            vec![args.output.display().to_string()],
+            vec![
+                "archive entries and output-directory access are not validated during dry run"
+                    .to_string(),
+            ],
+        )
+    }
+
+    fn plan_playlist_dry_run(&self, args: &PlaylistCommand) -> AppRunOutcome {
+        let command = "playlist";
+        for input in &args.input {
+            if let Some(outcome) = self.plan_readable_file(command, OperationFamily::Command, input)
+            {
+                return outcome;
+            }
+        }
+        let planned = super::playlist::plan_job(args, &self.containers).and_then(|job| {
+            if let Some(codec) = args.codec.as_deref() {
+                self.validate_playlist_zip_codec(&job, codec)?;
+            }
+            self.check_playlist_discs_compress(&job)?;
+            Ok(job)
+        });
+        match planned {
+            Ok(job) => {
+                let plan = json!(job.dry_run_plan());
+                self.plan_report(
+                    command,
+                    OperationFamily::Command,
+                    "dry run: would write the playlist; nothing written",
+                    PlanReportOptions {
+                        writes: job
+                            .writes()
+                            .iter()
+                            .map(|path| path.display().to_string())
+                            .collect(),
+                        command_details: Some(("playlist", plan)),
+                        ..PlanReportOptions::default()
+                    },
+                )
+            }
+            Err(error) => self.finish(command, super::playlist::playlist_failure(error)),
+        }
+    }
+
+    fn plan_msu1_dry_run(&self, args: &Msu1Command) -> AppRunOutcome {
+        let planned = super::msu1::read_pack(&args.input).and_then(|pack| {
+            let target = super::msu1::Msu1Target::from_args(args)?;
+            super::msu1::plan_checked_pack(&pack, &target, args.force)
+        });
+        match planned {
+            Ok(plan) => self.plan_report(
+                super::msu1::MSU1_COMMAND,
+                OperationFamily::Command,
+                "dry run: would copy the MSU-1 pack under its new names; nothing written",
+                PlanReportOptions {
+                    writes: plan
+                        .target_paths()
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect(),
+                    warnings: plan.warnings(),
+                    command_details: Some(("msu1", json!(plan))),
+                    ..PlanReportOptions::default()
+                },
+            ),
+            Err(error) => self.finish(super::msu1::MSU1_COMMAND, super::msu1::msu1_failure(error)),
+        }
+    }
+
+    /// Identifies the inputs and builds the playlist as a run does, without writing it.
+    fn plan_lpl_dry_run(&self, args: &LplCommand) -> AppRunOutcome {
+        let command = super::lpl::LPL_COMMAND;
+        match self.plan_lpl(args) {
+            Ok(plan) => self.plan_report(
+                command,
+                OperationFamily::Command,
+                "dry run: would write the RetroArch playlist; nothing written",
+                PlanReportOptions {
+                    writes: vec![plan.output().display().to_string()],
+                    warnings: plan.warnings(),
+                    command_details: Some(("lpl", json!(plan))),
+                    ..PlanReportOptions::default()
+                },
+            ),
+            Err(report) => self.finish(command, *report),
+        }
+    }
+
+    fn plan_ingest_dry_run(&self, args: &IngestCommand) -> AppRunOutcome {
+        let command = "ingest";
+        if let Some(outcome) =
+            self.plan_readable_file(command, OperationFamily::Command, &args.input)
+        {
+            return outcome;
+        }
+        for database in &args.database {
+            if let Some(outcome) =
+                self.plan_readable_file(command, OperationFamily::Command, database)
+            {
+                return outcome;
+            }
+        }
+        self.plan_succeeded(
+            command,
+            OperationFamily::Command,
+            "dry run: would classify, extract, and identify assets; nothing written",
+            vec![args.output.display().to_string()],
+            vec!["archive entries, checksums, and output-directory access are not validated during dry run".to_string()],
+        )
+    }
+
+    fn plan_patch_create_dry_run(&self, args: &PatchCreateCommand) -> AppRunOutcome {
+        let command = "patch-create";
+        if let Some(outcome) =
+            self.plan_readable_file(command, OperationFamily::Patch, &args.original)
+        {
+            return outcome;
+        }
+        if let Some(modified) = &args.modified
+            && let Some(outcome) =
+                self.plan_readable_file(command, OperationFamily::Patch, modified)
+        {
+            return outcome;
+        }
+        if args.modified.is_some() && !args.codes.is_empty() {
+            return self.plan_failed(
+                command,
+                OperationFamily::Patch,
+                "--modified cannot be combined with --code",
+            );
+        }
+        if !args.plan && args.output.is_none() {
+            return self.plan_failed(
+                command,
+                OperationFamily::Patch,
+                "patch create requires --output unless --plan is used",
+            );
+        }
+        let writes = args
+            .output
+            .as_ref()
+            .map(|path| vec![path.display().to_string()])
+            .unwrap_or_default();
+        self.plan_succeeded(
+            command,
+            OperationFamily::Patch,
+            "dry run: would create a patch; nothing written",
+            writes,
+            vec!["patch format, checksums, and output-parent access are not validated during dry run".to_string()],
+        )
+    }
+
+    fn plan_weave_create_dry_run(&self, args: &WeaveCreateCommand) -> AppRunOutcome {
+        let command = "bundle-create";
+        if let Some(rom) = &args.rom
+            && let Some(outcome) = self.plan_readable_file(command, OperationFamily::Command, rom)
+        {
+            return outcome;
+        }
+        for patch in &args.patch {
+            if let Some(outcome) = self.plan_readable_file(command, OperationFamily::Command, patch)
+            {
+                return outcome;
+            }
+        }
+        if let Some(bundle_rom) = &args.bundle_rom
+            && let Some(outcome) =
+                self.plan_readable_file(command, OperationFamily::Command, bundle_rom)
+        {
+            return outcome;
+        }
+        if let Err(error) = Self::read_apply_msu1_pack(&args.msu1) {
+            let report = OperationReport::failed_with_error(
+                OperationFamily::Command,
+                None,
+                "validate",
+                error,
+                None,
+            );
+            return self.finish(command, report);
+        }
+        let mut writes = vec![args.output.display().to_string()];
+        if let Some(weave) = &args.bundle {
+            writes.push(weave.display().to_string());
+        }
+        self.plan_succeeded(
+            command,
+            OperationFamily::Command,
+            "dry run: would create a weave; nothing written",
+            writes,
+            vec!["weave metadata, checksums, and output-parent access are not validated during dry run".to_string()],
+        )
+    }
+
+    fn plan_weave_parse_dry_run(&self, args: &WeaveParseCommand) -> AppRunOutcome {
+        let command = "bundle-parse";
+        if let Some(outcome) =
+            self.plan_readable_file(command, OperationFamily::Command, &args.input)
+        {
+            return outcome;
+        }
+        let extracts = args.output.is_some() && !args.no_extract;
+        self.plan_succeeded(
+            command,
+            OperationFamily::Command,
+            if extracts {
+                "dry run: would parse the weave and extract selected members; nothing written"
+            } else {
+                "dry run: weave parse only reads; no changes planned"
+            },
+            if extracts {
+                args.output
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            vec![
+                "weave entries and output-directory access are not validated during dry run"
+                    .to_string(),
+            ],
+        )
+    }
+
+    /// The resolved output, compression plan, and whether the plan awaits an archive member.
+    fn plan_ppf_undo_output(
+        &self,
+        args: &PpfUndoCommand,
+    ) -> Result<(PathBuf, Option<PatchApplyCompressionPlan>, bool)> {
+        let options = Self::parse_patch_apply_compression_options(
+            args.no_compress,
+            args.compress_format.clone(),
+            args.compress_codec.clone(),
+            args.compress_level,
+        )?;
+        // Without an extraction step the ROM is the compression input itself.
+        let extracts_container = !args.no_extract && self.containers.probe(&args.rom).is_some();
+        let unresolved = extracts_container
+            && options.enabled
+            && options.requested_format.is_none()
+            && options.codec.is_none()
+            && !options.level_explicit
+            && self
+                .containers
+                .find_by_output_extension(&args.output)
+                .is_none();
+        if unresolved {
+            return Ok((args.output.clone(), None, true));
+        }
+        let options = self.resolve_patch_apply_output_options(options, &args.output, &args.rom)?;
+        let checked_input = (!extracts_container).then_some(args.rom.as_path());
+        let plan =
+            self.plan_patch_apply_compression(&args.output, &args.rom, &options, checked_input)?;
+        let output = plan
+            .as_ref()
+            .map(|plan| plan.output_path.clone())
+            .unwrap_or_else(|| args.output.clone());
+        Ok((output, plan, false))
+    }
+
+    fn plan_ppf_undo_dry_run(&self, args: &PpfUndoCommand) -> AppRunOutcome {
+        let command = "tools-ppf-undo";
+        for path in [&args.rom, &args.patch] {
+            if let Some(outcome) = self.plan_readable_file(command, OperationFamily::Patch, path) {
+                return outcome;
+            }
+        }
+        let planned = self.plan_ppf_undo_output(args);
+        let (output, compression, unresolved) = match planned {
+            Ok(plan) => plan,
+            Err(error) => {
+                return self.plan_failed(command, OperationFamily::Patch, &error.to_string());
+            }
+        };
+        for source in [&args.rom, &args.patch] {
+            if crate::path_access::paths_refer_to_same_file(source, &output) {
+                return self.plan_failed(command, OperationFamily::Patch,
+                    "PPF undo output and source resolve to the same file; choose a different --output path");
+            }
+        }
+        let mut report = OperationReport::succeeded(
+            OperationFamily::Patch,
+            Some("PPF".to_string()),
+            "plan",
+            "dry run: would restore the ROM from PPF undo data; nothing written".to_string(),
+            Some(100.0),
+            None,
+        );
+        let outputs_unknown = unresolved
+            || (compression.is_none()
+                && (detect_disc_sheet(&args.rom).is_some()
+                    || (!args.no_extract && self.containers.probe(&args.rom).is_some())));
+        let mut notes = vec![if unresolved {
+            "output format awaits archive payload selection; PPF undo data and destination access are not validated during dry run"
+        } else {
+            "archive members, PPF undo data, and destination access are not validated during dry run"
+        }];
+        if outputs_unknown {
+            notes.push("raw disc companion output paths, when present, await source inspection");
+        }
+        report.details = Some(json!({
+            "dry_run": true,
+            "command": command,
+            "writes": [output.display().to_string()],
+            "downloads": [],
+            "read_only": false,
+            "outputs_unknown": outputs_unknown,
+            "format": compression.as_ref().map(|plan| plan.format.as_str())
+                .unwrap_or(if unresolved { "unresolved" } else { "raw" }),
+            "codec": compression.as_ref().and_then(|plan| plan.codec.as_deref()),
+            "level": compression.as_ref().and_then(|plan| plan.level),
+            "notes": notes,
+        }));
+        if let Some(plan) = compression {
+            Self::append_report_warnings(&mut report, plan.warning);
+        }
+        self.finish(command, report)
+    }
+
+    fn plan_setup_dry_run(&self, args: &SetupCommand) -> AppRunOutcome {
+        let output = args
+            .database_dir
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "default identify database directory".to_string());
+        let downloads = match &args.from {
+            Some(_) => Vec::new(),
+            None => vec!["identify database release assets".to_string()],
+        };
+        self.plan_succeeded_with_downloads(
+            "setup",
+            OperationFamily::Command,
+            "dry run: would install the identify database; nothing written or downloaded",
+            vec![output],
+            downloads,
+            vec!["installed database state is not inspected during dry run".to_string()],
+        )
+    }
+
+    fn plan_identify_dry_run(&self, args: &IdentifyCommand) -> AppRunOutcome {
+        let Some(IdentifySubcommands::Database(command)) = &args.subcommand else {
+            return args
+                .input
+                .as_ref()
+                .map(|input| self.plan_read_only_input("identify", OperationFamily::Command, input))
+                .unwrap_or_else(|| self.read_only_dry_run("identify"));
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(error) = super::identify_database::validate_identify_database_args(command) {
+            return self.finish(
+                "identify-database",
+                OperationReport::failed_with_error(
+                    OperationFamily::Command,
+                    None,
+                    "validate",
+                    error,
+                    None,
+                ),
+            );
+        }
+        if let Some(input) = super::identify_database::identify_database_input(command)
+            && let Some(outcome) =
+                self.plan_readable_file("identify-database", OperationFamily::Command, input)
+        {
+            return outcome;
+        }
+        match command {
+            IdentifyDatabaseCommands::List(_)
+            | IdentifyDatabaseCommands::Status(_)
+            | IdentifyDatabaseCommands::Path(_) => self.read_only_dry_run("identify-database"),
+            IdentifyDatabaseCommands::Remove(args) => self.plan_succeeded(
+                "identify-database",
+                OperationFamily::Command,
+                "dry run: would remove the installed identify pack; nothing written",
+                vec![
+                    args.database_dir
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| "default identify database directory".to_string()),
+                ],
+                vec![
+                    "the requested system and installed pack are not validated during dry run"
+                        .to_string(),
+                ],
+            ),
+            IdentifyDatabaseCommands::ImportRedump(args) => self.database_import_plan(
+                args.database_dir.as_ref(),
+                "import local Redump data",
+                None,
+            ),
+            IdentifyDatabaseCommands::InstallAll(args) => self.database_import_plan(
+                args.database_dir.as_ref(),
+                "install bundled identify packs",
+                None,
+            ),
+            IdentifyDatabaseCommands::InstallGroup(args) => self.database_import_plan(
+                args.database_dir.as_ref(),
+                "install the identify pack group",
+                args.from
+                    .is_none()
+                    .then(|| "identify pack group archive".to_string()),
+            ),
+            IdentifyDatabaseCommands::Install(args) => self.database_import_plan(
+                args.database_dir.as_ref(),
+                "install Redump identify packs",
+                args.from.is_none().then(|| "Redump DAT files".to_string()),
+            ),
+            IdentifyDatabaseCommands::Update(args) => self.database_import_plan(
+                args.database_dir.as_ref(),
+                "update Redump identify packs",
+                args.from.is_none().then(|| "Redump DAT files".to_string()),
+            ),
+        }
+    }
+
+    fn database_import_plan(
+        &self,
+        database_dir: Option<&PathBuf>,
+        action: &str,
+        download: Option<String>,
+    ) -> AppRunOutcome {
+        self.plan_succeeded_with_downloads(
+            "identify-database",
+            OperationFamily::Command,
+            &format!("dry run: would {action}; nothing written or downloaded"),
+            vec![
+                database_dir
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "default identify database directory".to_string()),
+            ],
+            download.into_iter().collect(),
+            vec![
+                "database contents and remote Redump data are not inspected during dry run"
+                    .to_string(),
+            ],
+        )
+    }
+
+    fn read_only_dry_run(&self, command: &str) -> AppRunOutcome {
+        self.plan_report(
+            command,
+            OperationFamily::Command,
+            &format!("dry run: {command} only reads; no changes planned"),
+            PlanReportOptions {
+                read_only: true,
+                ..PlanReportOptions::default()
+            },
+        )
+    }
+
+    fn plan_read_only_input(
+        &self,
+        command: &str,
+        family: OperationFamily,
+        input: &Path,
+    ) -> AppRunOutcome {
+        if let Some(outcome) = self.plan_readable_file(command, family, input) {
+            return outcome;
+        }
+        self.read_only_dry_run(command)
+    }
+
+    fn plan_patch_validate_dry_run(&self, args: &PatchValidateCommand) -> AppRunOutcome {
+        let command = "patch-validate";
+        if let Some(outcome) = self.plan_readable_file(command, OperationFamily::Patch, &args.input)
+        {
+            return outcome;
+        }
+        for patch in &args.patches {
+            if let Some(outcome) = self.plan_readable_file(command, OperationFamily::Patch, patch) {
+                return outcome;
+            }
+        }
+        // A dry run only checks that the files can be read. Say so outright, so a
+        // script reading exit 0 does not mistake it for a passing validation.
+        trace!(
+            patches = args.patches.len(),
+            "patch validate dry run: inputs readable, no patches validated"
+        );
+        self.plan_report(
+            command,
+            OperationFamily::Command,
+            "dry run: patch-validate only checked that the ROM and patches can be read; no patches were validated",
+            PlanReportOptions {
+                read_only: true,
+                notes: vec![
+                    "no patches were validated; run without --dry-run to validate them".to_string(),
+                ],
+                ..PlanReportOptions::default()
+            },
+        )
+    }
+
+    /// Plans the readability check for an input that must be a single file, so a
+    /// directory fails as the real run does.
+    fn plan_readable_file(
+        &self,
+        command: &str,
+        family: OperationFamily,
+        path: &Path,
+    ) -> Option<AppRunOutcome> {
+        if path.as_os_str() == "-" {
+            return None;
+        }
+        self.require_readable_file(family, None, path, None)
+            .map(|report| self.finish(command, report))
+    }
+
+    fn plan_failed(&self, command: &str, family: OperationFamily, label: &str) -> AppRunOutcome {
+        self.finish(
+            command,
+            OperationReport::failed(family, None, "validate", label.to_string(), None),
+        )
+    }
+
+    fn plan_succeeded(
+        &self,
+        command: &str,
+        family: OperationFamily,
+        label: &str,
+        writes: Vec<String>,
+        notes: Vec<String>,
+    ) -> AppRunOutcome {
+        self.plan_succeeded_with_downloads(command, family, label, writes, Vec::new(), notes)
+    }
+
+    fn plan_succeeded_with_downloads(
+        &self,
+        command: &str,
+        family: OperationFamily,
+        label: &str,
+        writes: Vec<String>,
+        downloads: Vec<String>,
+        notes: Vec<String>,
+    ) -> AppRunOutcome {
+        let read_only = matches!(
+            command,
+            "probe"
+                | "checksum"
+                | "identify"
+                | "patch-validate"
+                | "bundle-schema"
+                | "formats"
+                | "completions"
+                | "man"
+                | "plan-extract-batch"
+        ) || (command == "bundle-parse" && writes.is_empty());
+        self.plan_report(
+            command,
+            family,
+            label,
+            PlanReportOptions {
+                writes,
+                downloads,
+                notes,
+                read_only,
+                command_details: None,
+                warnings: Vec::new(),
+            },
+        )
+    }
+
+    fn plan_report(
+        &self,
+        command: &str,
+        family: OperationFamily,
+        label: &str,
+        options: PlanReportOptions,
+    ) -> AppRunOutcome {
+        let PlanReportOptions {
+            writes,
+            downloads,
+            notes,
+            read_only,
+            command_details,
+            warnings,
+        } = options;
+        let mut report =
+            OperationReport::succeeded(family, None, "plan", label.to_string(), Some(100.0), None);
+        let mut details = json!({
+            "dry_run": true,
+            "command": command,
+            "writes": writes,
+            "downloads": downloads,
+            "read_only": read_only,
+            "outputs_unknown": !read_only && writes.is_empty(),
+            "notes": notes,
+        });
+        if let (Some((key, value)), Some(object)) = (command_details, details.as_object_mut()) {
+            object.insert(key.to_string(), value);
+        }
+        report.details = Some(details);
+        Self::append_report_warnings(&mut report, warnings);
+        self.finish(command, report)
+    }
+}

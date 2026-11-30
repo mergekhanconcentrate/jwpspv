@@ -1,0 +1,9 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+# Dockerfile lint policy. Run via `mise run hadolint` (pre-commit + CI).
+#
+# Suppressions carry a written reason, same as .config/deny.toml advisory ignores and
+# the cargo-machete false positives.
+ignored:
+  # Debian repositories remove superseded package versions, which breaks exact pins.
+  # The base image selects the distribution; apt packages still receive updates.
+  - DL3008

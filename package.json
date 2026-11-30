@@ -1,0 +1,171 @@
+{
+  "name": "@rom-weaver/cli",
+  "version": "0.28.0",
+  "author": "Brandon Casey",
+  "license": "AGPL-3.0-or-later",
+  "description": "ROM patcher and toolkit CLI: apply and create IPS, BPS, UPS, xdelta, and PPF patches; convert CHD, RVZ, Z3DS, and ISO/BIN/CUE; extract ZIP, 7z, and RAR; identify ROMs by checksum; bake in cheats; edit saves. No telemetry.",
+  "keywords": [
+    "rom",
+    "rom-patcher",
+    "rom-hack",
+    "romhacking",
+    "patch",
+    "ips",
+    "bps",
+    "ups",
+    "xdelta",
+    "vcdiff",
+    "ppf",
+    "chd",
+    "chdman",
+    "rvz",
+    "z3ds",
+    "zcci",
+    "iso",
+    "bin-cue",
+    "disc-image",
+    "gamecube",
+    "wii",
+    "3ds",
+    "playstation",
+    "checksum",
+    "crc32",
+    "rom-identify",
+    "cheats",
+    "game-genie",
+    "save-editor",
+    "emulation",
+    "retro",
+    "cli"
+  ],
+  "homepage": "https://rom-weaver.com",
+  "funding": [
+    "https://github.com/sponsors/brandonocasey",
+    "https://ko-fi.com/brandonocasey"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rom-weaver/rom-weaver.git"
+  },
+  "type": "module",
+  "bin": {
+    "rom-weaver": "bin/rom-weaver.mjs"
+  },
+  "man": [
+    "docs/man/rom-weaver.1",
+    "docs/man/rom-weaver-bundle.1",
+    "docs/man/rom-weaver-bundle-create.1",
+    "docs/man/rom-weaver-bundle-parse.1",
+    "docs/man/rom-weaver-bundle-schema.1",
+    "docs/man/rom-weaver-cheat.1",
+    "docs/man/rom-weaver-checksum.1",
+    "docs/man/rom-weaver-completions.1",
+    "docs/man/rom-weaver-compress.1",
+    "docs/man/rom-weaver-emulator.1",
+    "docs/man/rom-weaver-emulator-info.1",
+    "docs/man/rom-weaver-emulator-install.1",
+    "docs/man/rom-weaver-extract.1",
+    "docs/man/rom-weaver-formats.1",
+    "docs/man/rom-weaver-identify.1",
+    "docs/man/rom-weaver-identify-database.1",
+    "docs/man/rom-weaver-identify-database-import-redump.1",
+    "docs/man/rom-weaver-identify-database-install.1",
+    "docs/man/rom-weaver-identify-database-install-all.1",
+    "docs/man/rom-weaver-identify-database-install-group.1",
+    "docs/man/rom-weaver-identify-database-list.1",
+    "docs/man/rom-weaver-identify-database-path.1",
+    "docs/man/rom-weaver-identify-database-remove.1",
+    "docs/man/rom-weaver-identify-database-status.1",
+    "docs/man/rom-weaver-identify-database-update.1",
+    "docs/man/rom-weaver-man.1",
+    "docs/man/rom-weaver-patch.1",
+    "docs/man/rom-weaver-patch-apply.1",
+    "docs/man/rom-weaver-patch-create.1",
+    "docs/man/rom-weaver-patch-validate.1",
+    "docs/man/rom-weaver-playlist.1",
+    "docs/man/rom-weaver-probe.1",
+    "docs/man/rom-weaver-save.1",
+    "docs/man/rom-weaver-save-create.1",
+    "docs/man/rom-weaver-save-export-schema.1",
+    "docs/man/rom-weaver-save-get.1",
+    "docs/man/rom-weaver-save-identify.1",
+    "docs/man/rom-weaver-save-inspect.1",
+    "docs/man/rom-weaver-save-list-games.1",
+    "docs/man/rom-weaver-save-set.1",
+    "docs/man/rom-weaver-setup.1",
+    "docs/man/rom-weaver-test.1",
+    "docs/man/rom-weaver-tools.1",
+    "docs/man/rom-weaver-tools-lpl.1",
+    "docs/man/rom-weaver-tools-msu1.1",
+    "docs/man/rom-weaver-tools-ppf-undo.1",
+    "docs/man/rom-weaver-trim.1",
+    "docs/man/rom-weaver-weave.1",
+    "docs/man/rom-weaver-weave-create.1",
+    "docs/man/rom-weaver-weave-parse.1",
+    "docs/man/rom-weaver-weave-schema.1"
+  ],
+  "files": [
+    "bin/rom-weaver.mjs",
+    "docs/man/*.1",
+    "docs/completions/*",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "optionalDependencies": {
+    "@rom-weaver/darwin-arm64": "0.28.0",
+    "@rom-weaver/darwin-x64": "0.28.0",
+    "@rom-weaver/linux-arm64-musl": "0.28.0",
+    "@rom-weaver/linux-ia32-musl": "0.28.0",
+    "@rom-weaver/linux-x64-gnu": "0.28.0",
+    "@rom-weaver/linux-x64-musl": "0.28.0",
+    "@rom-weaver/win32-arm64-msvc": "0.28.0",
+    "@rom-weaver/win32-ia32-msvc": "0.28.0",
+    "@rom-weaver/win32-x64-msvc": "0.28.0"
+  },
+  "overrides": {
+    "markdownlint": {
+      "re2js": "2.8.7"
+    },
+    "markdownlint-cli2": {
+      "smol-toml": "1.9.1"
+    },
+    "micromark-extension-math": {
+      "katex": "0.18.2"
+    }
+  },
+  "scripts": {
+    "docs:lint": "markdownlint-cli2",
+    "docs:toc": "node scripts/update-markdown-toc.mjs",
+    "dev": "mise run dev",
+    "preview": "mise run preview",
+    "hooks:install": "node scripts/lefthook-install.mjs",
+    "hooks:run": "lefthook run pre-commit --force",
+    "hooks:validate": "lefthook validate",
+    "lint:code": "oxlint scripts packages/rom-weaver-alias/bin --deny-warnings",
+    "prepack": "mise run manpages",
+    "test": "node --test scripts/*.test.mjs scripts/ci/*.test.mjs scripts/wasm/*.test.mjs",
+    "audit:deps": "npm audit --audit-level=high",
+    "vendor:list": "node scripts/vendor-dependencies.mjs list",
+    "vendor:check": "node scripts/vendor-dependencies.mjs check",
+    "vendor:refresh": "node scripts/vendor-dependencies.mjs refresh",
+    "typegen": "mise run typegen",
+    "typegen:check": "mise run typegen-check",
+    "version": "node scripts/sync-version.mjs"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "doctoc": "2.5.0",
+    "lefthook": "2.3.3",
+    "markdownlint-cli2": "0.25.0",
+    "oxlint": "1.98.0",
+    "smol-toml": "1.9.1",
+    "tar": "8.1.9"
+  }
+}

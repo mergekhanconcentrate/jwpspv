@@ -1,0 +1,193 @@
+import { readExtensionlessRoutePath } from "./app-route-path.mjs";
+
+const SITE_NAME = "rom-weaver";
+const SITE_ALTERNATE_NAMES = Object.freeze(["RomWeaver", "Rom Weaver", "rom weaver"]);
+
+const WORKFLOW_SEO_ROUTES = Object.freeze({
+  weave: Object.freeze({
+    description:
+      "Package multiple ROM patches, their order, and checksums into one weave locally in your browser, then apply with verification. No uploads.",
+    slug: "weave-rom-patches",
+    title: `Package multiple ROM patches into one weave | ${SITE_NAME}`,
+  }),
+  creator: Object.freeze({
+    description:
+      "Create BPS, IPS, IPS32, UPS, xdelta, VCDIFF, PPF, and other ROM patches online from modified ROMs or supported cheat codes. No uploads.",
+    slug: "create-rom-patch",
+    title: `Create ROM patches online | ${SITE_NAME}`,
+  }),
+  checksum: Object.freeze({
+    description:
+      "Calculate and compare CRC32, MD5, SHA-1, and SHA-256 checksums locally in your browser. Verify ROMs or archive files against expected hashes.",
+    slug: "file-checksum",
+    title: `CRC32, MD5 & SHA checksum calculator online | ${SITE_NAME}`,
+  }),
+  compress: Object.freeze({
+    description:
+      "Convert ISO, BIN/CUE, or GDI to CHD, GameCube/Wii ISO to RVZ, and 3DS ROMs to Z3DS/ZCCI locally in your browser, plus ZIP and 7z. No uploads.",
+    slug: "compress-files",
+    title: `ISO to CHD & RVZ: Compress ROMs online | ${SITE_NAME}`,
+  }),
+  convert: Object.freeze({
+    description:
+      "Convert ISO or BIN/CUE to CHD, ISO to RVZ, or CHD, RVZ, Z3DS, and archives back to raw files in one step, locally in your browser. No uploads.",
+    slug: "convert-files",
+    title: `Convert ROMs online: CHD, RVZ, ISO & Z3DS | ${SITE_NAME}`,
+  }),
+  extract: Object.freeze({
+    description:
+      "Convert RVZ to ISO and CHD to ISO, BIN/CUE, or GDI locally in your browser. Extract ZIP, 7z, RAR archives and Z3DS/ZCCI 3DS ROMs. No uploads.",
+    slug: "extract-files",
+    title: `RVZ to ISO & CHD to ISO converter online | ${SITE_NAME}`,
+  }),
+  // The apex. An empty slug is deliberate: the canonical URL is the bare origin.
+  home: Object.freeze({
+    description:
+      "Free online ROM patcher and toolkit: apply BPS, IPS, UPS, and xdelta patches, convert CHD or RVZ to ISO, and identify ROMs locally. No uploads.",
+    slug: "",
+    title: `${SITE_NAME}: Online ROM Patcher & ROM Toolkit`,
+  }),
+  identify: Object.freeze({
+    description:
+      "Identify ROMs or check CRC32, MD5, and SHA-1 hashes against known dumps. Find games, regions, and revisions, then inspect known cheat codes. No uploads.",
+    slug: "identify-rom",
+    title: `ROM identifier & checksum checker online | ${SITE_NAME}`,
+  }),
+  patcher: Object.freeze({
+    description:
+      "Apply BPS, IPS, UPS, xdelta, and PPF ROM patches online from ZIP, 7z, or RAR archives. Add supported cheat codes locally. Try sample files. No uploads.",
+    slug: "apply-rom-patches",
+    title: `ROM Patcher Online: BPS, IPS, UPS, xdelta & PPF | ${SITE_NAME}`,
+  }),
+  trim: Object.freeze({
+    description:
+      "Trim unused padding from Nintendo DS, GBA, 3DS, and Xbox XISO ROMs, or restore padding back to full size, locally in your browser. No uploads.",
+    slug: "trim-rom",
+    title: `Trim ROMs online: NDS, GBA, 3DS & Xbox | ${SITE_NAME}`,
+  }),
+  "ppf-undo": Object.freeze({
+    description:
+      "Undo a PPF3 patch using its stored original bytes and download a restored ROM locally in your browser. Requires the exact patch with undo data. No uploads.",
+    slug: "ppf-undo",
+    title: `Undo PPF patches online | ${SITE_NAME}`,
+  }),
+  playlist: Object.freeze({
+    description:
+      "Make an M3U playlist for a multi-disc game locally in your browser. Rename the discs, arrange the files for your frontend, and download a ZIP. No uploads.",
+    slug: "create-m3u-playlist",
+    title: `Make M3U playlists for multi-disc games | ${SITE_NAME}`,
+  }),
+  "save-editor": Object.freeze({
+    description:
+      "Edit supported game saves, including Pokémon, Zelda, and Super Mario World, locally in your browser. Checksums are recalculated on export. No uploads.",
+    slug: "rom-save-editor",
+    title: `Game Save Editor Online: Pokémon, Zelda & more | ${SITE_NAME}`,
+  }),
+  test: Object.freeze({
+    description:
+      "Emulate, play, and test local ROMs and patched games online with EmulatorJS. Supports NES, SNES, Game Boy, GBA, N64, DS, and PlayStation. No uploads.",
+    slug: "rom-emulator",
+    title: `ROM Emulator Online: Play and Test ROMs in Browser | ${SITE_NAME}`,
+  }),
+});
+
+const WORKFLOW_ENTRY_ROUTES = Object.freeze({
+  "apply-cheats": Object.freeze({
+    slug: "apply-cheats",
+    view: "patcher",
+    title: `Apply cheat codes to ROMs online | ${SITE_NAME}`,
+    description:
+      "Apply supported cheat codes to ROM files locally in your browser and download the modified ROM. No uploads or account required.",
+  }),
+  "create-rom-cheat-patch": Object.freeze({
+    slug: "create-rom-cheat-patch",
+    view: "creator",
+    title: `Create ROM patches from cheat codes online | ${SITE_NAME}`,
+    description:
+      "Create a ROM patch from supported cheat codes locally in your browser. Choose a patch format and download the patch without uploading your ROM.",
+  }),
+});
+
+/**
+ * @param {string | undefined} pathname
+ * @param {string} [basePath]
+ * @returns {keyof typeof WORKFLOW_ENTRY_ROUTES | null}
+ */
+const readWorkflowEntryFromPathname = (pathname, basePath = "/") => {
+  const slug = readExtensionlessRoutePath(pathname, basePath);
+  return slug !== null && Object.hasOwn(WORKFLOW_ENTRY_ROUTES, slug)
+    ? /** @type {keyof typeof WORKFLOW_ENTRY_ROUTES} */ (slug)
+    : null;
+};
+
+/**
+ * The entry route a page opened on, while that entry's own view is shown; null on any other view.
+ * @param {string} view
+ * @param {keyof typeof WORKFLOW_ENTRY_ROUTES | null | undefined} workflowEntry
+ * @returns {keyof typeof WORKFLOW_ENTRY_ROUTES | null}
+ */
+const activeWorkflowEntry = (view, workflowEntry) =>
+  workflowEntry && WORKFLOW_ENTRY_ROUTES[workflowEntry].view === view ? workflowEntry : null;
+
+/**
+ * Alpha views keyed by view id. Each gets a prerendered page marked noindex.
+ * It MUST stay out of WORKFLOW_SEO_ROUTES: no sitemap entry, no Markdown twin.
+ * app-routes.ts derives ALPHA_WORKFLOW_VIEWS from the keys.
+ * @type {Readonly<Record<string, { slug: string, title: string }>>}
+ */
+const ALPHA_WORKFLOW_ROUTES = Object.freeze({});
+
+// An indexed page outside WORKFLOW_SEO_ROUTES. Its content is fetched release notes, so it has no Markdown twin.
+const WHATS_NEW_ROUTE = Object.freeze({
+  description: "Release notes for rom-weaver: what changed in each version of the browser app and command-line tool.",
+  slug: "whats-new",
+  title: `What's new | ${SITE_NAME}`,
+});
+
+/**
+ * Mark a page title with the build channel (beta, nightly, dev); production has no badge.
+ * @param {string} title
+ * @param {string} badge
+ * @returns {string}
+ */
+// A replacer function keeps `$` sequences in the badge literal.
+const withChannelBadge = (title, badge) => (badge ? title.replace(SITE_NAME, () => `${SITE_NAME} ${badge}`) : title);
+
+const LEGACY_WORKFLOW_ROUTES = {
+  apply: "apply-rom-patches",
+  "apply-patch": "apply-rom-patches",
+  bundle: "weave-rom-patches",
+  "bundle-patches": "weave-rom-patches",
+  create: "create-rom-patch",
+  "create-patch": "create-rom-patch",
+  identify: "identify-rom",
+  test: "rom-emulator",
+  trim: "trim-rom",
+  weave: "weave-rom-patches",
+  "apply-patches": "apply-rom-patches",
+  "weave-patches": "weave-rom-patches",
+  "save-editor": "rom-save-editor",
+  checksum: "file-checksum",
+  compress: "compress-files",
+  convert: "convert-files",
+  "convert-rom": "convert-files",
+  extract: "extract-files",
+  "test-rom": "rom-emulator",
+  play: "rom-emulator",
+  "play-rom": "rom-emulator",
+  emulate: "rom-emulator",
+  emulator: "rom-emulator",
+};
+
+export {
+  LEGACY_WORKFLOW_ROUTES,
+  activeWorkflowEntry,
+  WORKFLOW_ENTRY_ROUTES,
+  readWorkflowEntryFromPathname,
+  ALPHA_WORKFLOW_ROUTES,
+  WHATS_NEW_ROUTE,
+  withChannelBadge,
+  SITE_ALTERNATE_NAMES,
+  SITE_NAME,
+  WORKFLOW_SEO_ROUTES,
+};

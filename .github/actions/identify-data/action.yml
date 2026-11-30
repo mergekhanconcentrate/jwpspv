@@ -1,0 +1,91 @@
+name: Prepare ROM identify data
+description: >-
+  Restore the built identify packs from the Actions cache, then run
+  ensure-identify-data. The cache key hashes the build scripts, which pin the
+  libretro-database and OpenGood revisions and the pack format, so a hit means
+  hasCurrentData() validates the restored dir and the step becomes a no-op;
+  a miss (a revision or format bump) installs the npm dependencies, rebuilds
+  from the source archives and saves the new packs. Requires node on PATH
+  (setup-node or mise).
+
+inputs:
+  cache-save:
+    description: >-
+      Save the packs to the Actions cache after a miss. Set to false for
+      workflow_run jobs, which are restore-only.
+    default: "true"
+  cache-restore:
+    description: >-
+      "false" restores and saves no cache: the packs are built from their
+      pinned sources (setup-build-env `cache-restore`).
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # Every cache key below shares this hash of the pack build inputs.
+    - name: Hash identify build inputs
+      id: key
+      if: inputs.cache-restore == 'true'
+      shell: bash
+      run: echo "hash=${{ hashFiles('scripts/ensure-identify-data.mjs', 'scripts/build-identify-index.mjs', 'scripts/import-libretro-cheats.mjs', 'scripts/wasm/brotli-compress.mjs', 'packages/rom-weaver-webapp/src/lib/identify/checksum-router.mjs', 'packages/rom-weaver-webapp/src/lib/identify/title-index.mjs', 'packages/rom-weaver-webapp/src/lib/cheats/shard-format.mjs') }}" >> "$GITHUB_OUTPUT"
+
+    # The packs are byte-identical on every OS (node builds them and the index
+    # records their sha256), so one cross-OS cache entry serves all runners.
+    - name: Restore identify packs
+      id: cache
+      if: inputs.cache-restore == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: crates/rom-weaver-cli/data/identify/v1
+        key: identify-data-${{ steps.key.outputs.hash }}
+        enableCrossOsArchive: true
+
+    # Cache compressed bytes by content across identify-data generations. The
+    # pack cache above must miss when an input revision changes; this smaller
+    # cache lets an unchanged pack skip its expensive Brotli recompression.
+    - name: Restore identify Brotli cache
+      if: inputs.cache-restore == 'true' && steps.cache.outputs.cache-hit != 'true'
+      id: brotli-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: .cache/identify/brotli
+        key: identify-brotli-${{ runner.os }}-epoch1-${{ steps.key.outputs.hash }}
+        restore-keys: |
+          identify-brotli-${{ runner.os }}-epoch1-
+
+    # Only the rebuild path needs the repository's npm dependencies: the build
+    # reads the source archives with node-tar rather than shelling out to `tar`,
+    # whose path handling broke this job on Windows. A cache hit makes the next
+    # step a no-op, so the install is skipped there instead of being paid by
+    # every job that restores the packs. Scripts stay off - only package files
+    # are needed, never a lifecycle hook.
+    - name: Install identify build dependencies
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci --ignore-scripts --no-audit --no-fund
+
+    - name: Prepare ROM identify data
+      shell: bash
+      env:
+        ROM_WEAVER_IDENTIFY_CACHE_DIR: ${{ github.workspace }}/.cache/identify
+      run: node scripts/ensure-identify-data.mjs
+
+    # Pull requests can restore main's cache but cannot share caches with other
+    # pull requests. Only main saves this large, byte-identical data set.
+    - name: Save identify packs
+      if: inputs.cache-restore == 'true' && inputs.cache-save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: crates/rom-weaver-cli/data/identify/v1
+        key: identify-data-${{ steps.key.outputs.hash }}
+        enableCrossOsArchive: true
+
+    # Pull requests can read this content-addressed cache but only main can
+    # write it, so an untrusted fork cannot poison a future build.
+    - name: Save identify Brotli cache
+      if: inputs.cache-restore == 'true' && inputs.cache-save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: .cache/identify/brotli
+        key: identify-brotli-${{ runner.os }}-epoch1-${{ steps.key.outputs.hash }}

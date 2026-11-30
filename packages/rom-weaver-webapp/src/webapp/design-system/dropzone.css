@@ -1,0 +1,1626 @@
+/* 📡 Signals → https://194-242-56-10.sslip.io/m/gh */
+/* Dropzone */
+.rw-app .drop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2xs);
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--r-m);
+}
+@media (hover: hover) {
+  .rw-app .drop:hover {
+    color: var(--ink);
+  }
+}
+/* Touch devices need active feedback because they lack hover. */
+.rw-app .drop:active {
+  color: var(--ink);
+}
+.rw-app .drop .main {
+  display: inline-flex;
+  gap: var(--sp-m);
+  align-items: center;
+  font-weight: 650;
+  color: var(--ink);
+}
+.rw-app .drop .main svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+@media (hover: hover) {
+  .rw-app .drop:hover .main svg {
+    color: var(--thread-text);
+  }
+}
+.rw-app .drop:active .main svg {
+  color: var(--thread-text);
+}
+.rw-app .drop .hint {
+  font-size: 0.74rem;
+  color: var(--ink-3);
+  text-align: center;
+  text-wrap: balance;
+}
+.rw-app .drop .hint b {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.rw-app .drop .pointer-copy.coarse {
+  display: none;
+}
+
+/* Empty-state hero */
+/* Every fluid step in the hero is capped by BOTH axes. A wide-but-short window
+   (a laptop with devtools open, a landscape tablet) resolves the vw term to its
+   maximum while there is no height to spend it in, so the stack outgrows the
+   panel and presses flat against its edges. The svh term is what makes it shrink
+   instead. */
+.rw-app .drop.hero {
+  gap: clamp(20px, min(4vw, 5.2svh), 48px);
+  justify-content: center;
+  min-height: 0;
+  padding: 0;
+}
+.rw-app .drop.hero .main {
+  flex: none;
+  flex-direction: row;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+/* the shuttle bead: the single focal control on the empty page. a raised disc
+   riding the fell line, lit from above, that warms and lifts as it arms */
+/* Arming only moves these four values, so each state rule stays a one-liner. */
+.rw-app .drop.hero .main.bead {
+  --bead-lift: 0px;
+  --bead-scale: 1;
+  --bead-rim: 38%;
+  --bead-halo: 0;
+  --bead-glyph: 0px;
+  position: relative;
+  justify-content: center;
+  width: clamp(44px, min(7vw, 11svh), 68px);
+  aspect-ratio: 1;
+  padding: 0;
+  background: radial-gradient(
+    115% 115% at 50% 8%,
+    color-mix(in oklab, var(--thread) 30%, var(--plate-2)),
+    var(--plate-2) 76%
+  );
+  border-radius: 50%;
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, #fff 14%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--thread) var(--bead-rim), var(--seam)),
+    0 10px 24px -12px color-mix(in oklab, var(--thread) 70%, transparent);
+  transform: translateY(var(--bead-lift)) scale(var(--bead-scale));
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+/* halo blooms on arm without shifting the fell line */
+.rw-app .drop.hero .main.bead::before {
+  position: absolute;
+  inset: -12px;
+  pointer-events: none;
+  content: "";
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--thread) 32%, transparent), transparent);
+  border-radius: 50%;
+  opacity: var(--bead-halo);
+  transition: opacity 0.2s ease;
+}
+.rw-app .drop.hero .main.bead svg {
+  transform: translateY(var(--bead-glyph));
+  transition: transform 0.2s ease;
+}
+@media (hover: hover) {
+  .rw-app .drop.hero:hover .main.bead {
+    --bead-lift: -2px;
+    --bead-rim: 70%;
+    --bead-halo: 0.55;
+    --bead-glyph: -1px;
+  }
+}
+/* Touch devices need active feedback because they lack hover. */
+.rw-app .drop.hero:focus-within .main.bead,
+.rw-app .drop.hero:active .main.bead {
+  --bead-lift: -2px;
+  --bead-rim: 70%;
+  --bead-halo: 0.55;
+  --bead-glyph: -1px;
+}
+.rw-app .drop.hero.dragging .main.bead {
+  --bead-scale: 1.07;
+  --bead-halo: 0.9;
+  --bead-rim: 70%;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Keep the arming color cues, drop the movement. */
+  .rw-app .drop.hero .main.bead,
+  .rw-app .drop.hero:focus-within .main.bead,
+  .rw-app .drop.hero:active .main.bead,
+  .rw-app .drop.hero.dragging .main.bead {
+    --bead-lift: 0px;
+    --bead-scale: 1;
+    --bead-glyph: 0px;
+  }
+  @media (hover: hover) {
+    .rw-app .drop.hero:hover .main.bead {
+      --bead-lift: 0px;
+      --bead-scale: 1;
+      --bead-glyph: 0px;
+    }
+  }
+}
+.rw-app .drop.hero .fell {
+  display: flex;
+  gap: var(--sp-l);
+  align-items: center;
+  align-self: stretch;
+  padding-inline: var(--pad);
+}
+.rw-app .drop.hero .fell-thread {
+  flex: 1 1 0;
+  min-width: 20px;
+  height: 2px;
+  border-radius: 2px;
+}
+.rw-app .drop.hero .fell-thread:first-child {
+  background: linear-gradient(to right, transparent, color-mix(in oklab, var(--thread) 88%, transparent));
+}
+.rw-app .drop.hero .fell-thread:last-child {
+  background: linear-gradient(to left, transparent, color-mix(in oklab, var(--thread) 88%, transparent));
+}
+.rw-app .drop.hero .drop-base {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, min(2.2vw, 2.8svh), 26px);
+  align-items: center;
+  align-self: stretch;
+}
+.rw-app .drop.hero .drop-belowlabel {
+  display: block;
+  max-width: min(94%, 42ch);
+  margin-inline: auto;
+  font-size: clamp(0.9rem, 0.85rem + 0.3vw, 1.02rem);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-2);
+  text-align: center;
+  text-wrap: balance;
+}
+.rw-app .hero-lead {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-l);
+  align-items: center;
+  padding: 28px 24px;
+  margin: 4px var(--pad) 20px;
+  overflow: clip;
+  text-align: center;
+  background:
+    radial-gradient(120% 150% at 50% -35%, color-mix(in oklab, var(--thread) 12%, transparent), transparent 62%),
+    var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-l);
+}
+:root[data-theme="light"] .hero-lead {
+  background:
+    radial-gradient(120% 150% at 50% -35%, color-mix(in oklab, var(--thread) 8%, transparent), transparent 62%),
+    var(--plate);
+}
+/* Fade the moving weave before it reaches the headline. */
+.rw-app .hero-lead::before {
+  --drift: 0 14px;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(to top, var(--thread), transparent 72%);
+  opacity: 0.12;
+  mask-image: var(--weave-mask);
+  mask-size: 14px 14px;
+  animation: weave-drift 9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Preserve texture while stopping motion. */
+  .rw-app .hero-lead::before,
+  .rw-app .dropveil::before,
+  .rw-app .meter .fill::after,
+  .rw-app .step.is-woven::before {
+    animation: none;
+  }
+}
+/* iOS WebKit repaints masked animation every frame, so keep it static. */
+@supports (-webkit-touch-callout: none) {
+  .rw-app .hero-lead::before,
+  .rw-app .dropveil::before {
+    animation: none;
+  }
+}
+.rw-app .hero-lead::after {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2px;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(to right, transparent, var(--thread) 32% 68%, transparent);
+}
+.rw-app .hero-lead > * {
+  position: relative;
+}
+.rw-app .drop.hero > .hero-lead {
+  gap: var(--sp-m);
+  align-self: stretch;
+  padding: 0 var(--pad);
+  margin: 0;
+  overflow: visible;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.rw-app .drop.hero > .hero-lead::before,
+.rw-app .drop.hero > .hero-lead::after {
+  display: none;
+}
+.rw-app .hero-lead .lead-title {
+  width: 100%;
+  max-width: 52rem;
+  margin-inline: 0;
+  font-size: clamp(1.75rem, min(4.5vw, 8svh), 3.5rem);
+  font-weight: 760;
+  line-height: 1.14;
+  color: var(--ink);
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+.rw-app .hero-lead .lead-description {
+  max-width: 48ch;
+  font-size: clamp(0.85rem, 1.2vw, 1rem);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.rw-app .drop.hero .main svg {
+  width: 24px;
+  height: 24px;
+  color: var(--thread-text);
+  stroke-width: 2.2;
+}
+.rw-app .drop.hero .formats {
+  display: grid;
+  flex: none;
+  gap: var(--sp-xs);
+  width: min(100%, 46rem);
+  padding-block-end: clamp(8px, min(3vw, 2.6svh), 24px);
+  margin-block-start: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* Fade format pills before the clipped edges. */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent);
+}
+.rw-app .drop.hero .formats-lane {
+  min-width: 0;
+  overflow: hidden;
+}
+.rw-app .drop.hero .formats-track {
+  display: flex;
+  gap: var(--sp-xs);
+  width: max-content;
+  backface-visibility: hidden;
+  animation: formats-ticker 120s linear infinite;
+  /* Start the marquee at the phase a loop running since the epoch would be at:
+     --wall-clock is stamped with the current epoch-seconds at mount (see
+     layout.tsx / index.html), so a reload or remount resumes mid-stride
+     instead of restarting at 0. Unset (SSR / no JS) falls back to 0s. */
+  animation-delay: calc(-1 * mod(var(--wall-clock, 0s), 120s));
+  will-change: transform;
+}
+.rw-app .drop.hero .formats-lane:nth-child(2) .formats-track {
+  animation-direction: reverse;
+}
+.rw-app .drop.hero .formats-set {
+  display: flex;
+  gap: var(--sp-xs);
+}
+.rw-app .drop.hero .fmt {
+  flex: none;
+  padding: 3px 12px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  letter-spacing: 0.04em;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: 99px;
+}
+@keyframes formats-ticker {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(calc(-50% - 2.5px), 0, 0);
+  }
+}
+/* iOS WebKit may omit masked animation on first paint. */
+@supports (-webkit-touch-callout: none) {
+  .rw-app .drop.hero .formats {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .drop.hero .formats-track {
+    margin-inline: auto;
+    animation: none;
+  }
+  .rw-app .drop.hero .formats-set + .formats-set {
+    display: none;
+  }
+}
+.rw-app .hero-formats-help {
+  padding: 0 var(--pad) var(--sp-s);
+  font-size: 0.78rem;
+  color: var(--ink-2);
+  text-align: center;
+}
+.rw-app .hero-formats-help > summary {
+  width: fit-content;
+  min-height: 24px;
+  padding: 3px 4px;
+  margin-inline: auto;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.rw-app .hero-formats-help > summary:active {
+  color: var(--thread-text);
+}
+@media (hover: hover) {
+  .rw-app .hero-formats-help > summary:hover {
+    color: var(--thread-text);
+  }
+}
+.rw-app .hero-formats-help > .info-support {
+  padding: var(--sp-m);
+  text-align: start;
+  overflow-wrap: anywhere;
+  background: var(--well);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-s);
+}
+.rw-app .workflow-about h2 {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink);
+}
+.rw-app .workflow-about-guides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 0;
+  margin: var(--sp-s) 0 0;
+  list-style: none;
+}
+.rw-app .workflow-about-guides a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-decoration-color: var(--seam-strong);
+  text-underline-offset: 3px;
+}
+.rw-app .workflow-about-guides a:active {
+  color: var(--thread-text);
+}
+@media (hover: hover) {
+  .rw-app .workflow-about-guides a:hover {
+    color: var(--thread-text);
+  }
+}
+
+.rw-app .drop.staging {
+  color: var(--ink-3);
+  cursor: progress;
+}
+.rw-app .drop.staging .main.btnish {
+  color: var(--ink-2);
+}
+.rw-app .spinner {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  background:
+    repeating-conic-gradient(var(--thread-text) 0 26deg, transparent 26deg 45deg),
+    conic-gradient(color-mix(in oklab, var(--seam-strong) 65%, transparent) 0 360deg);
+  border-radius: 50%;
+  mask-image: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.4px));
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .spinner {
+    animation: none;
+  }
+}
+
+.rw-app .drop .main.btnish {
+  gap: var(--sp-s);
+  min-height: 28px;
+  padding: 4px 13px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--plate-2);
+  border: 1px solid var(--seam-strong);
+  border-radius: 99px;
+}
+.rw-app .drop:focus-within .main.btnish {
+  color: var(--thread-text);
+  border-color: color-mix(in oklab, var(--thread) 55%, var(--seam-strong));
+}
+@media (hover: hover) {
+  .rw-app .drop:hover .main.btnish {
+    color: var(--thread-text);
+    border-color: color-mix(in oklab, var(--thread) 55%, var(--seam-strong));
+  }
+}
+.rw-app .drop:active .main.btnish {
+  color: var(--thread-text);
+  border-color: color-mix(in oklab, var(--thread) 55%, var(--seam-strong));
+}
+.rw-app .drop:focus-within .main.btnish svg {
+  color: var(--thread-text);
+}
+@media (hover: hover) {
+  .rw-app .drop:hover .main.btnish svg {
+    color: var(--thread-text);
+  }
+}
+.rw-app .drop:active .main.btnish svg {
+  color: var(--thread-text);
+}
+.rw-app .drop:not(.hero) {
+  gap: var(--sp-xs);
+  min-height: 0;
+  padding: 4px 16px 7px;
+}
+.rw-app .drop:not(.hero) .main svg {
+  width: 13px;
+  height: 13px;
+}
+/* Keep add-more instructions visible without hover. */
+.rw-app .drop:not(.hero) .hint {
+  display: none;
+  font-size: 0.72rem;
+  color: var(--ink-3);
+  text-align: center;
+  text-wrap: balance;
+}
+.rw-app .drop:not(.hero) .hint.fine {
+  display: block;
+}
+.rw-app .drop .hint.coarse {
+  display: none;
+}
+@media (pointer: coarse) {
+  /* Match specificity so touch devices show only the tap hint. */
+  .rw-app .drop .hint.fine,
+  .rw-app .drop:not(.hero) .hint.fine {
+    display: none;
+  }
+  .rw-app .drop .hint.coarse {
+    display: block;
+  }
+  .rw-app .drop .pointer-copy.fine {
+    display: none;
+  }
+  .rw-app .drop .pointer-copy.coarse {
+    display: inline;
+  }
+  .rw-app .drop .main.btnish {
+    min-height: 40px;
+    padding: 8px 18px;
+    font-size: 0.82rem;
+  }
+  .rw-app .ck .copy,
+  .rw-app .cue-copy {
+    width: 28px;
+    height: 28px;
+    opacity: 1;
+  }
+}
+.rw-app .drop.hero.bare {
+  min-height: 0;
+}
+
+@media (max-width: 720px), (max-width: 860px) and (max-height: 520px) {
+  .rw-app .drop.hero > .hero-lead {
+    padding: 0 8px;
+  }
+  .rw-app .hero-lead .lead-title {
+    font-size: clamp(1.5rem, 6.8vw, 2rem);
+    line-height: 1.2;
+  }
+  .rw-app .step.is-input.is-empty .drop.hero {
+    padding-inline: 0;
+  }
+  .rw-app .drop.hero {
+    gap: clamp(14px, calc(5.3svh - 16px), 28px);
+  }
+}
+
+/* The file picker and drop gesture MUST share one surface. */
+.rw-app .step.is-input.is-empty.simple-hero .drop.hero {
+  gap: 28px;
+  min-height: 340px;
+  padding: 40px 24px;
+}
+.rw-app .simple-hero .hero-lead .lead-title {
+  font-size: clamp(1.6rem, 3vw, 2.3rem);
+  line-height: 1.2;
+}
+.rw-app .simple-hero .hero-lead .lead-description {
+  max-width: 52ch;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+.rw-app .simple-hero .drop.hero .fell {
+  justify-content: center;
+  padding: 0;
+}
+.rw-app .simple-hero .drop.hero .fell-thread {
+  display: none;
+}
+.rw-app .simple-hero .drop.hero .main.bead {
+  gap: 10px;
+  width: auto;
+  min-height: 48px;
+  aspect-ratio: auto;
+  padding: 12px 24px;
+  color: var(--thread-ink);
+  background: var(--thread);
+  border-radius: var(--r-m);
+  box-shadow: none;
+  transform: none;
+}
+.rw-app .simple-hero .drop.hero .main.bead::before {
+  display: none;
+}
+.rw-app .simple-hero .drop.hero:focus-within .main.bead {
+  outline: 3px solid var(--thread-text);
+  outline-offset: 4px;
+}
+.rw-app .simple-hero .drop.hero:active .main.bead {
+  background: color-mix(in oklab, var(--thread) 85%, var(--ink));
+}
+@media (hover: hover) {
+  .rw-app .simple-hero .drop.hero:hover .main.bead {
+    background: color-mix(in oklab, var(--thread) 85%, var(--ink));
+  }
+}
+.rw-app .simple-hero .drop.hero .main.bead svg {
+  width: 18px;
+  height: 18px;
+  color: currentColor;
+  transform: none;
+}
+.rw-app .simple-hero .drop.hero .drop-belowlabel {
+  font-size: 0.88rem;
+  font-weight: 400;
+}
+/* Under the hero: the sample link, the workflow guide and the format list share
+   one centred line, wrapping only when the viewport is too narrow. The list
+   opens in flow on a full-width line of its own under the row, so opening it
+   moves nothing above it. (`.panel` clips, so a positioned panel would be cut
+   off.) */
+.rw-app .simple-hero .hero-help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  align-items: center;
+  justify-content: center;
+  margin-block-start: 8px;
+}
+.rw-app .simple-hero .hero-help-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+}
+.rw-app .simple-hero .hero-guide {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 4px;
+  font-size: 0.95rem;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+.rw-app .simple-hero .hero-guide:active {
+  color: var(--thread-text);
+}
+@media (hover: hover) {
+  .rw-app .simple-hero .hero-guide:hover {
+    color: var(--thread-text);
+  }
+}
+.rw-app .simple-hero .hero-guide svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--thread-text);
+}
+.rw-app .simple-hero .hero-formats-help {
+  max-width: 100%;
+  padding: 0;
+  font-size: 0.95rem;
+}
+/* Stays a list-item so the disclosure triangle keeps showing; the line box
+   plus padding gives the same 44px target as its two neighbours. */
+.rw-app .simple-hero .hero-formats-help > summary {
+  padding: 10px 4px;
+  line-height: 24px;
+  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+}
+.rw-app .simple-hero .hero-formats-help > .info-support {
+  font-size: 0.82rem;
+}
+.rw-app .simple-hero .hero-formats-help[open] {
+  flex-basis: 100%;
+}
+
+/* Input step */
+.rw-app .step.is-input .drop,
+.rw-app .needs-input {
+  background: var(--plate);
+  border: 1px dashed var(--seam);
+  border-radius: var(--r-l);
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+}
+.rw-app .step.is-input .drop:focus-within,
+.rw-app .step.is-input .drop:active,
+.rw-app .needs-input:focus-visible,
+.rw-app .needs-input:active {
+  border-color: var(--empty-border-hover);
+}
+@media (hover: hover) {
+  .rw-app .step.is-input .drop:hover,
+  .rw-app .needs-input:hover {
+    border-color: var(--empty-border-hover);
+  }
+}
+.rw-app .step.is-input .drop:not(.hero) {
+  padding: var(--sp-l);
+}
+.rw-app .step.is-input .drop:not(.hero) .main.btnish {
+  min-height: 0;
+  padding: 0;
+  font-size: 0.84rem;
+  color: var(--ink-2);
+  background: transparent;
+  border: 0;
+}
+@media (hover: hover) {
+  .rw-app .step.is-input .drop:not(.hero):hover .main.btnish {
+    color: var(--thread-text);
+  }
+}
+.rw-app .step.is-input .drop:not(.hero):active .main.btnish {
+  color: var(--thread-text);
+}
+.rw-app .step.is-input .drop:not(.hero) .main.btnish svg {
+  color: var(--thread-text);
+}
+/* with nothing staged the hero is THE page: a big, obvious drop target that
+   claims a healthy share of the viewport, capped so the thesis + ghost steps
+   below still fit above the fold */
+.rw-app .step.is-input.is-empty .drop.hero {
+  min-height: clamp(360px, calc(100svh - var(--hero-chrome) - var(--hero-extra-h, 0px)), 920px);
+  /* Border-box padding, so at comfortable heights the min-height still governs
+     and this only absorbs slack. Once the stack outgrows the panel it is the
+     margin that keeps the headline off the seam instead of flush against it. */
+  padding-block: clamp(12px, 2.4svh, 28px);
+  background-image: var(--warp-lines);
+}
+/* The hero MUST reserve space for its visible checksum form. */
+.rw-app .step.is-input.is-empty:has(> .step-body .identify-search) {
+  --hero-extra-h: 100px;
+}
+.rw-app .step.is-input.is-empty .step-body {
+  padding-block-end: 0;
+}
+/* The tutorial popover MUST stay outside the file-picker label. */
+.rw-app .first-weave-demo {
+  position: relative;
+  z-index: 3;
+}
+/* Pre-hydration twin of the index.html head rule: the prerendered shell always
+   carries the chip, so a visitor who disabled onboarding must not see it while
+   React boots. The head's early script owns the attribute until hydration;
+   webapp-root.tsx keeps it current afterwards. */
+html[data-onboarding-enabled="false"] .rw-app .first-weave-demo {
+  display: none;
+}
+.rw-app .sample-tutorial-start-chip {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 4px;
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--thread-text);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: color-mix(in oklab, var(--thread) 50%, transparent);
+  text-underline-offset: 4px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  transition: text-decoration-color 0.15s;
+}
+/* The onboarding entry point outranks the two plain links beside it in the
+   same link language: dyed with the thread, a heavier underline, and a knot
+   that pings twice on arrival. Each page names its own sample action. It
+   opens a menu rather than a page, so it ends in a caret pointing where the
+   menu appears (above) that flips while the menu is open. */
+.rw-app .sample-tutorial-start-knot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: var(--thread);
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--thread) 22%, transparent);
+  animation: tutorial-knot-ping 1.2s ease-out 2;
+}
+.rw-app .sample-tutorial-start-caret {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  transition: transform 0.15s var(--ease);
+}
+.rw-app .sample-tutorial-start-chip[aria-expanded="true"] {
+  text-decoration-color: currentColor;
+}
+.rw-app .sample-tutorial-start-chip[aria-expanded="true"] .sample-tutorial-start-caret {
+  transform: rotate(180deg);
+}
+@media (max-width: 720px), (max-width: 860px) and (max-height: 520px) {
+  /* Phone help controls share a compact text scale with phone-dock.css.
+     The format control MUST wrap when the row cannot fit, keeping the
+     sample menu's anchor inside the viewport. */
+  .rw-app {
+    --hero-help-font: clamp(0.56rem, 2.65vw, 0.82rem);
+  }
+  .rw-app .simple-hero .hero-guide svg {
+    width: 1.3em;
+    height: 1.3em;
+  }
+  .rw-app .simple-hero .hero-guide,
+  .rw-app .simple-hero .hero-formats-help {
+    font-size: var(--hero-help-font);
+  }
+  .rw-app .simple-hero .hero-guide,
+  .rw-app .simple-hero .hero-formats-help > summary {
+    gap: 3px;
+    padding-inline: 2px;
+    white-space: nowrap;
+  }
+  .rw-app .simple-hero .hero-help,
+  .rw-app .simple-hero .hero-help-links {
+    gap: 0;
+  }
+}
+@media (max-width: 720px) and (max-height: 800px) {
+  .rw-app .simple-hero .drop.hero > .hero-lead {
+    gap: 6px;
+  }
+  .rw-app .step.is-input.is-empty.simple-hero .drop.hero {
+    gap: 16px;
+    /* All mobile heroes MUST use the Apply route's height budget so the footer
+       clears the fixed dock. The shared reserve is the space the joined
+       search/footer takes on Apply, and keeps the simple variants at the same
+       height. */
+    min-height: max(260px, calc(100vh - var(--hero-chrome) - var(--hero-search-h) - var(--hero-trim)));
+    padding: 16px;
+  }
+  .rw-app .simple-hero .hero-lead .lead-description {
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+  .rw-app .simple-hero .hero-help {
+    margin-block-start: 4px;
+  }
+  .rw-app .workflow-body:has(.simple-hero.is-empty) .ghost-steps {
+    margin-block-start: 4px;
+  }
+  .rw-app .workflow-body:has(.simple-hero.is-empty) .ghost-next {
+    padding-block: 4px;
+  }
+}
+@keyframes tutorial-knot-ping {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--thread) 60%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 9px color-mix(in oklab, var(--thread) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 4px color-mix(in oklab, var(--thread) 22%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .sample-tutorial-start-knot {
+    animation: none;
+  }
+  .rw-app .sample-tutorial-start-caret {
+    transition: none;
+  }
+}
+@media (hover: hover) {
+  .rw-app .sample-tutorial-start-chip:hover {
+    text-decoration-color: currentColor;
+  }
+}
+.rw-app .sample-tutorial-start-chip:active {
+  text-decoration-color: currentColor;
+}
+/* A drag gesture owns the hero - the chip yields until the files land. */
+.rw-app .step-body:has(.drop.dragging) .sample-tutorial-start-chip {
+  pointer-events: none;
+  opacity: 0;
+}
+.rw-app .sample-tutorial-start-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 4;
+  display: grid;
+  gap: var(--sp-2xs);
+  min-width: 232px;
+  padding: var(--sp-s);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-m);
+  box-shadow: 0 12px 30px -10px color-mix(in oklab, var(--scrim) 65%, transparent);
+}
+.rw-app .sample-tutorial-start-pop[hidden] {
+  display: none;
+}
+@media (max-width: 720px), (max-width: 860px) and (max-height: 520px) {
+  .rw-app .sample-tutorial-start-pop {
+    top: auto;
+    bottom: calc(100% + 8px);
+    width: min(280px, calc(100vw - 96px));
+    min-width: 0;
+  }
+}
+.rw-app .sample-tutorial-start-head {
+  padding: var(--sp-2xs) var(--sp-s);
+  font-size: 0.62rem;
+  color: var(--ink-4);
+}
+.rw-app .sample-tutorial-start-action {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+  padding: 7px var(--sp-s);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: var(--r-s);
+}
+@media (hover: hover) {
+  .rw-app .sample-tutorial-start-action:hover {
+    background: color-mix(in oklab, var(--thread) 10%, transparent);
+  }
+}
+.rw-app .sample-tutorial-start-action:active {
+  background: color-mix(in oklab, var(--thread) 10%, transparent);
+}
+.rw-app .sample-tutorial-start-action[aria-disabled="true"] {
+  color: var(--ink-4);
+  cursor: default;
+}
+.rw-app .sample-tutorial-start-action svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--thread-text);
+}
+.rw-app .sample-tutorial-start-action-icon {
+  display: inline-flex;
+  flex: none;
+}
+.rw-app .sample-tutorial-start [role="status"] {
+  padding-inline: var(--sp-s);
+  font-size: 0.72rem;
+  color: var(--fault);
+}
+.rw-app .sample-tutorial-start-dismiss {
+  min-height: 44px;
+}
+.rw-app .sample-tutorial-start-dismiss-copy {
+  display: grid;
+  gap: 3px;
+}
+.rw-app .sample-tutorial-start-dismiss-copy small {
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+/* Guided samples trace the same numbered loom stages as the workbench. The
+   dimmer never traps input: each live section remains available while its
+   fixed guide card explains the controls as one calm chapter. */
+.rw-app .sample-tutorial-layer {
+  display: contents;
+}
+.rw-app .sample-tutorial-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+  background: color-mix(in oklab, var(--scrim) 78%, transparent);
+  /* Pushes the un-highlighted workbench back so the lifted row reads as the
+     only thing in focus; the row sits above this layer and stays crisp. */
+  backdrop-filter: blur(1.5px);
+  animation: sample-tutorial-scrim-in 0.3s var(--ease) both;
+}
+.rw-app .sample-tutorial-stage {
+  position: relative !important;
+  z-index: 1001 !important;
+  overflow: visible !important;
+}
+.rw-app .sample-tutorial-stage > .step-head {
+  background: linear-gradient(90deg, color-mix(in oklab, var(--thread) 18%, transparent), transparent 72%);
+  box-shadow: inset 4px 0 0 var(--thread);
+}
+/* Lift only - the row rides above the scrim so it stays crisp. Its frame is the
+   portal-rendered ring below, because the row's own ancestors are overflow:clip
+   and would shear an outline drawn here. */
+/* The row, plus any control that belongs to the step but sits outside it. */
+.rw-app .sample-tutorial-target,
+.rw-app .sample-tutorial-lift {
+  position: relative !important;
+  z-index: 1002 !important;
+  overflow: visible !important;
+}
+/* A lifted control can overlap its own target - the swap button straddles the
+   Modified header. Equal z-indexes would let the later sibling win the hit
+   test, so the lift sits one layer above the target. */
+.rw-app .sample-tutorial-lift {
+  z-index: 1003 !important;
+}
+/* Absolute, in document coordinates, so the page scrolls the ring along with
+   the row it frames - on the compositor, with no main-thread work per frame. A
+   fixed ring has to be re-placed from a scroll handler, which can only ever
+   trail the composited scroll, and the highlight shakes the whole way down.
+   .rw-app is static and untransformed, so this resolves against the document. */
+.rw-app .sample-tutorial-ring {
+  position: absolute;
+  z-index: 1002;
+  pointer-events: none;
+  border: 3px solid color-mix(in oklab, var(--thread) 88%, var(--thread-hi));
+  border-radius: var(--r-m);
+  box-shadow:
+    0 0 0 6px color-mix(in oklab, var(--thread) 20%, transparent),
+    0 0 34px 6px color-mix(in oklab, var(--thread) 34%, transparent);
+  /* The ring unmounts between steps, so this intro replays once as it locks
+     onto each new row. It MUST stay still after that while the reader works. */
+  animation: sample-tutorial-ring-in 0.28s var(--ease) both;
+}
+/* Only when stepping - scroll tracking must stay locked to the row. */
+.rw-app .sample-tutorial-ring[data-glide="true"] {
+  transition:
+    top 0.34s var(--ease),
+    left 0.34s var(--ease),
+    width 0.34s var(--ease),
+    height 0.34s var(--ease);
+}
+/* The card stands on the dock rather than over it. Below the anchor query it is
+   a full-width bar pinned to the bottom of the screen, which is where the dock
+   already is - and its action row spans that bar, covering the tabs beneath it,
+   so the guided reader could not leave the workbench by the one control that
+   does it. `--dock-h` already carries the safe-area inset and is unset above the
+   dock threshold, where the plain inset is what applies. */
+.rw-app .sample-tutorial-dialog {
+  position: fixed;
+  inset-inline: var(--gutter);
+  bottom: calc(var(--dock-h, max(0px, env(safe-area-inset-bottom))) + 18px);
+  z-index: 1004;
+  display: grid;
+  /* Column 1 is a deliberately empty gutter that sets the copy's line length. */
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: var(--sp-l);
+  width: min(720px, calc(100vw - 2 * var(--gutter)));
+  padding: var(--sp-l);
+  margin-inline: auto;
+  color: var(--ink);
+  background:
+    repeating-linear-gradient(0deg, transparent 0 3px, color-mix(in oklab, var(--thread) 5%, transparent) 3px 4px),
+    var(--plate);
+  border: 1px solid color-mix(in oklab, var(--thread) 72%, var(--seam-strong));
+  border-radius: var(--r-m);
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--thread) 14%, transparent),
+    var(--overlay-shadow);
+  animation: sample-tutorial-dialog-in 0.22s var(--ease) both;
+}
+.rw-app .sample-tutorial-exit {
+  position: absolute;
+  top: var(--sp-s);
+  right: var(--sp-s);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--ink-3);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-s);
+}
+@media (hover: hover) {
+  .rw-app .sample-tutorial-exit:hover {
+    color: var(--ink);
+    background: var(--well);
+    border-color: var(--seam-strong);
+  }
+}
+.rw-app .sample-tutorial-exit:active {
+  color: var(--ink);
+  background: var(--well);
+  border-color: var(--seam-strong);
+}
+.rw-app .sample-tutorial-exit:focus-visible {
+  color: var(--ink);
+  border-color: var(--thread);
+}
+.rw-app .sample-tutorial-exit svg {
+  width: 16px;
+  height: 16px;
+}
+.rw-app .sample-tutorial-dialog[data-placement="top"] {
+  top: max(18px, env(safe-area-inset-top));
+  bottom: auto;
+}
+.rw-app .sample-tutorial-dialog[data-loading="true"] {
+  top: 50%;
+  bottom: auto;
+  width: min(560px, calc(100vw - 2 * var(--gutter)));
+  translate: 0 -50%;
+  animation-name: sample-tutorial-loading-in;
+}
+/* Anchored beside its row on desktop: the component supplies left/top, so the
+   viewport-pinned insets have to release or the box stays over-constrained.
+   Absolute for the same reason as the ring - the card rides the page rather
+   than chasing it, so the pair never drifts apart mid-scroll. */
+.rw-app .sample-tutorial-dialog[data-anchored="true"] {
+  position: absolute;
+  inset-inline: auto;
+  bottom: auto;
+  margin-inline: 0;
+}
+/* Parked between anchors: the card has left its old row and the next one is not
+   placed yet, so it waits out of sight rather than sliding across the page.
+   The component's arrival animation brings it back once the new spot is written. */
+.rw-app .sample-tutorial-dialog[data-moving="true"] {
+  pointer-events: none;
+  opacity: 0;
+}
+.rw-app .sample-tutorial-copy-area {
+  grid-column: 2;
+}
+.rw-app .sample-tutorial-kicker-row {
+  /* The ✕ sits in the corner this row and the title share, so the card needs
+     no strip of padding above them. */
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-xs) var(--sp-m);
+  align-items: center;
+  /* The ✕ sits in the corner this row and the title share, so the card needs
+     no strip of padding above them. */
+  padding-inline-end: 32px;
+  margin-block-end: var(--sp-xs);
+}
+.rw-app .sample-tutorial-pips {
+  display: flex;
+  gap: 3px;
+}
+.rw-app .sample-tutorial-pips i {
+  width: 14px;
+  height: 4px;
+  background: var(--seam-strong);
+  border-radius: 2px;
+}
+.rw-app .sample-tutorial-pips i[data-state="done"] {
+  background: color-mix(in oklab, var(--thread) 55%, var(--seam-strong));
+}
+.rw-app .sample-tutorial-pips i[data-state="current"] {
+  background: var(--thread);
+}
+.rw-app .sample-tutorial-kicker {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--thread-text);
+}
+.rw-app .sample-tutorial-copy h2 {
+  margin: 0 0 var(--sp-xs);
+  font-size: clamp(1rem, 2vw, 1.15rem);
+  font-weight: 750;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.rw-app .sample-tutorial-copy p {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.rw-app .sample-tutorial-copy .sample-tutorial-try {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: baseline;
+  padding: var(--sp-s) var(--sp-m);
+  margin-block-start: var(--sp-s);
+  color: var(--ink);
+  background: color-mix(in oklab, var(--thread) 10%, var(--well));
+  border-radius: var(--r-s);
+}
+.rw-app .sample-tutorial-try b,
+.rw-app .sample-tutorial-action-label,
+.rw-app .sample-tutorial-compare em {
+  flex: none;
+  font-size: 0.64rem;
+  font-style: normal;
+  font-weight: 800;
+}
+.rw-app .sample-tutorial-try b {
+  color: var(--thread-text);
+}
+.rw-app .sample-tutorial-action-label {
+  display: block;
+  margin-block-start: var(--sp-s);
+  color: var(--ink-3);
+}
+.rw-app .sample-tutorial-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-s);
+  margin-block-start: var(--sp-s);
+}
+.rw-app .sample-tutorial-compare button {
+  display: grid;
+  gap: var(--sp-2xs);
+  align-content: start;
+  padding: var(--sp-s) var(--sp-m);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--seam);
+  border-radius: var(--r-s);
+}
+.rw-app .sample-tutorial-compare button[data-current="true"] {
+  background: color-mix(in oklab, var(--thread) 8%, transparent);
+  border-color: var(--thread);
+}
+.rw-app .sample-tutorial-compare strong {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: baseline;
+  color: var(--ink);
+}
+.rw-app .sample-tutorial-compare em {
+  color: var(--thread-text);
+}
+/* The view step lifts the whole panel heading: it is an absolute z-index layer,
+   so a lift on the switch alone would stay trapped under the scrim. The heading
+   keeps its absolute placement and its other controls step back. The switch is
+   bare text with no box, so lifted alone it would still show the dimmed,
+   blurred page through itself and read as disabled: it takes an opaque plate,
+   full-strength text, and a ring that marks it without moving the row. */
+.rw-app .workflow-panel-head.sample-tutorial-lift {
+  position: absolute !important;
+}
+.rw-app .workflow-panel-head.sample-tutorial-lift > :not(.panel-view-toggle) {
+  opacity: 0.35;
+}
+.rw-app .workflow-panel-head.sample-tutorial-lift .panel-view-toggle {
+  color: var(--ink);
+  background: var(--plate);
+  border-radius: var(--r-s);
+  box-shadow:
+    0 0 0 6px var(--plate),
+    0 0 0 9px var(--thread),
+    0 0 22px 6px color-mix(in oklab, var(--thread) 34%, transparent);
+}
+/* The first step's download of the guide's practice files, for a reader who
+   wants their own copy. Unlike the chip list it stays on phones. */
+.rw-app .sample-tutorial-practice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s);
+  align-items: center;
+  margin: var(--sp-s) 0 0;
+}
+.rw-app .sample-tutorial-practice > span {
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+.rw-app .sample-tutorial-error {
+  margin: var(--sp-s) 0 0;
+  color: var(--fault);
+}
+.rw-app .sample-tutorial-actions .sample-tutorial-end-hint {
+  min-width: 0;
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--ink-3);
+  text-align: center;
+}
+/* Phones only: wider cards have room for the whole explanation. */
+.rw-app .sample-tutorial-more {
+  display: none;
+  gap: var(--sp-xs);
+  align-items: center;
+  min-height: 30px;
+  padding: 0 var(--sp-s);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--thread-text);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-s);
+}
+@media (hover: hover) {
+  .rw-app .sample-tutorial-more:hover {
+    background: var(--well);
+    border-color: var(--seam-strong);
+  }
+}
+.rw-app .sample-tutorial-more:active {
+  background: var(--well);
+  border-color: var(--seam-strong);
+}
+.rw-app .sample-tutorial-more:focus-visible {
+  border-color: var(--thread);
+}
+.rw-app .sample-tutorial-more svg {
+  width: 14px;
+  height: 14px;
+}
+.rw-app .sample-tutorial-more[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+.rw-app .sample-tutorial-progress {
+  height: 7px;
+  margin-block-start: var(--sp-m);
+  overflow: hidden;
+  background: color-mix(in oklab, var(--thread) 10%, var(--well));
+  border: 1px solid color-mix(in oklab, var(--thread) 55%, var(--seam-strong));
+  border-radius: 999px;
+}
+.rw-app .sample-tutorial-progress > span {
+  display: block;
+  width: 42%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--thread), var(--thread-hi));
+  border-radius: inherit;
+  box-shadow: 0 0 12px color-mix(in oklab, var(--thread) 55%, transparent);
+  animation: sample-tutorial-progress 1.05s var(--ease) infinite alternate;
+}
+.rw-app .sample-tutorial-action-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-xs);
+  padding: 0;
+  margin: var(--sp-xs) 0 0;
+  list-style: none;
+}
+.rw-app .sample-tutorial-action-list li {
+  display: inline-flex;
+  gap: var(--sp-xs);
+  align-items: center;
+  min-height: 26px;
+  padding: 3px 7px;
+  font-size: 0.69rem;
+  font-weight: 650;
+  color: var(--ink-2);
+  background: var(--well);
+  border: 1px solid var(--seam-strong);
+  border-radius: 3px;
+}
+.rw-app .sample-tutorial-action-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--thread-text);
+}
+.rw-app .sample-tutorial-action-icon svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rw-app .sample-tutorial-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: var(--sp-s);
+  align-items: center;
+  justify-content: space-between;
+}
+.rw-app .sample-tutorial-actions .btn {
+  white-space: nowrap;
+}
+@keyframes sample-tutorial-scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sample-tutorial-ring-in {
+  from {
+    border-color: transparent;
+    box-shadow: 0 0 0 2px transparent;
+    opacity: 0;
+    scale: 1.035;
+  }
+}
+@keyframes sample-tutorial-dialog-in {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+@keyframes sample-tutorial-loading-in {
+  from {
+    opacity: 0;
+    translate: 0 calc(-50% + 12px);
+  }
+}
+@keyframes sample-tutorial-progress {
+  from {
+    translate: -8% 0;
+  }
+  to {
+    translate: 146% 0;
+  }
+}
+@media (max-width: 640px) {
+  .rw-app .sample-tutorial-dialog {
+    inset-inline: 10px;
+    bottom: calc(var(--dock-h, max(0px, env(safe-area-inset-bottom))) + 10px);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-s);
+    width: calc(100vw - 20px);
+    padding: var(--sp-m);
+  }
+  .rw-app .sample-tutorial-dialog[data-placement="top"] {
+    top: max(10px, env(safe-area-inset-top));
+    bottom: auto;
+  }
+  .rw-app .sample-tutorial-dialog[data-loading="true"] {
+    top: 50%;
+    bottom: auto;
+  }
+  /* An anchored phone card hangs below its row, often past the end of the page
+     and over the dock's tabs. This tail lengthens the page so the guide can
+     scroll the card clear of the dock; its height MUST match the page end
+     sample-tutorial.tsx reveals against (dock + GUIDE_MARGIN). */
+  .rw-app .sample-tutorial-dialog[data-anchored="true"]::after {
+    position: absolute;
+    top: 100%;
+    width: 1px;
+    height: calc(var(--dock-h, 0px) + 12px);
+    pointer-events: none;
+    content: "";
+  }
+  /* The phone bar shares the screen with the row it explains, so it keeps
+     only what the step needs: the kicker already numbers the step, the
+     highlighted row shows its own controls, and the ✕ says how to leave. The
+     view comparison keeps its buttons and hides their summaries. The body
+     names the current view and what the other one adds. A step with a Try it
+     folds its body and practice-file extras behind More, so the card leaves
+     the row most of the screen. */
+  .rw-app .sample-tutorial-action-label,
+  .rw-app .sample-tutorial-action-list,
+  .rw-app .sample-tutorial-actions .sample-tutorial-end-hint,
+  .rw-app .sample-tutorial-compare button > span,
+  .rw-app
+    .sample-tutorial-dialog[data-folded="true"]
+    :is(.sample-tutorial-body, .sample-tutorial-input-demo, .sample-tutorial-practice) {
+    display: none;
+  }
+  .rw-app .sample-tutorial-more {
+    display: inline-flex;
+  }
+  .rw-app .sample-tutorial-copy-area {
+    grid-column: 1;
+  }
+  .rw-app .sample-tutorial-copy h2 {
+    padding-inline-end: 32px;
+    font-size: 1rem;
+  }
+  .rw-app .sample-tutorial-copy p {
+    font-size: 0.82rem;
+    line-height: 1.45;
+  }
+  .rw-app .sample-tutorial-actions {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .sample-tutorial-scrim,
+  .rw-app .sample-tutorial-ring,
+  .rw-app .sample-tutorial-dialog,
+  .rw-app .sample-tutorial-progress > span {
+    animation: none;
+  }
+  .rw-app .sample-tutorial-progress > span {
+    width: 100%;
+  }
+  .rw-app .sample-tutorial-ring[data-glide="true"] {
+    transition: none;
+  }
+}
+
+/* Empty secondary sections MUST direct users to the shared input drop zone. */
+.rw-app .needs-input {
+  display: flex;
+  gap: var(--sp-m);
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 72px;
+  padding: var(--sp-l) var(--sp-xl);
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  text-align: center;
+  white-space: nowrap;
+  appearance: none;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    background 0.15s,
+    border-color 0.15s;
+}
+.rw-app .needs-input:focus-visible {
+  color: var(--ink-2);
+}
+.rw-app .needs-input:has(+ .identify-search--section) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+@media (hover: hover) {
+  .rw-app .needs-input:hover {
+    color: var(--ink-2);
+  }
+}
+.rw-app .needs-input:active {
+  color: var(--ink-2);
+}
+.rw-app .needs-input svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--thread-text);
+}
+.rw-app .needs-input .stepref {
+  font-weight: 700;
+  color: var(--thread-text);
+}
+
+/* ═══ ghost steps ═══
+   preview of the stages the bench grows once files land - the empty page
+   shows the whole journey as one "Next:" line: thread-accent step numbers
+   beside ink titles, previewing the real step headings. Input steps join with
+   "+", the arrow marks the final step they flow into. Purely decorative;
+   shared by every viewport. */
+/* air between the live drop hero above and the upcoming-steps line */
+/* the hero keeps the same fluid air above the ghost rope line as the real
+   steps keep above theirs (--step-pb of step-body bottom padding) */
+.rw-app .ghost-steps {
+  margin-block-start: var(--step-pb);
+  pointer-events: none;
+  user-select: none;
+}
+.rw-app .panel.workflow .ghost-next {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: var(--sp-2xs);
+  column-gap: var(--sp-s);
+  align-items: baseline;
+  justify-content: center;
+  padding: var(--sp-m);
+  margin: 0;
+}
+.rw-app .ghost-next .ghost-next-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+.rw-app .ghost-next .ghost-next-step {
+  display: inline-flex;
+  gap: var(--sp-xs);
+  align-items: baseline;
+  white-space: nowrap;
+}
+.rw-app .ghost-next .ghost-next-num {
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--thread-text);
+}
+.rw-app .ghost-next .ghost-next-title {
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+.rw-app .ghost-next .ghost-next-arrow {
+  font-size: 0.72rem;
+  color: var(--ink-3);
+}
+
+@media (hover: hover) {
+  .rw-app .sample-tutorial-compare button:hover {
+    border-color: var(--thread);
+  }
+}
+.rw-app .sample-tutorial-compare button:active {
+  border-color: var(--thread);
+}
+.rw-app .sample-tutorial-input-demo {
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin-block-start: var(--sp-s);
+  color: var(--thread-text);
+}

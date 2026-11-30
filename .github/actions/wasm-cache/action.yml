@@ -1,0 +1,164 @@
+name: Restore built WASM module
+description: >-
+  Compute a source-exact cache key for a built WASM module and restore it.
+  Building the module is the single most expensive step in the pipeline
+  (~6.5 min). CI and weekly coverage share the production module; the nightly
+  E2E suite builds a development one (no wasm-opt, no brotli).
+  Generated attribution files are deliberately rebuilt separately because
+  they are cheap and can change without changing the module.
+
+inputs:
+  variant:
+    description: prod or dev. Part of the key, so the two builds can never collide.
+    required: true
+  cache-epoch:
+    description: Bump to invalidate every cached module by hand.
+    default: "1"
+  save:
+    description: >-
+      "false" restores without registering the post-job save. Callers that
+      never build the module must set this: on a miss
+      they hold nothing worth caching, and writing the key first would deny it
+      to the job that does build - permanently, since the key is source-exact
+      and never rewritten.
+    default: "true"
+  restore:
+    description: >-
+      "false" never restores or saves the module: the caller builds it from
+      source. Only the paths and key are resolved.
+    default: "true"
+
+outputs:
+  cache-hit:
+    description: "'true' when the module was restored and the build can be skipped."
+    value: ${{ steps.cache.outputs.cache-hit || steps.restore.outputs.cache-hit }}
+  key:
+    description: The resolved cache key.
+    value: ${{ steps.key.outputs.key }}
+  path:
+    description: >-
+      The newline-separated complete artifact paths. Callers that upload the
+      artifact read this instead of restating the list.
+    value: ${{ steps.paths.outputs.path }}
+  cache-path:
+    description: The newline-separated expensive module paths that were cached.
+    value: ${{ steps.paths.outputs.cache-path }}
+
+runs:
+  using: composite
+  steps:
+    # The complete artifact includes cheap generated attribution files. They
+    # are not part of the cache so a webapp dependency edit cannot invalidate
+    # the six-minute module.
+    - name: Resolve artifact paths
+      id: paths
+      shell: bash
+      env:
+        VARIANT: ${{ inputs.variant }}
+      run: |
+        wasm_dir=packages/rom-weaver-webapp/src/wasm
+        case "$VARIANT" in
+          prod)
+            artifact_names=(rom-weaver-app.wasm rom-weaver-app.wasm.br rom-weaver-app.wasm.prod.sha256 NOTICE WEBAPP_NOTICE notices.md third_party)
+            cache_names=(rom-weaver-app.wasm rom-weaver-app.wasm.br rom-weaver-app.wasm.prod.sha256)
+            ;;
+          dev)
+            artifact_names=(rom-weaver-app.wasm NOTICE WEBAPP_NOTICE notices.md third_party)
+            cache_names=(rom-weaver-app.wasm)
+            ;;
+          *) echo "::error::unknown wasm variant '$VARIANT'"; exit 1 ;;
+        esac
+        artifact_paths=$(printf '%s\n' "${artifact_names[@]/#/$wasm_dir/}")
+        cache_paths=$(printf '%s\n' "${cache_names[@]/#/$wasm_dir/}")
+        {
+          echo "path<<PATHS_EOF"
+          printf '%s\n' "$artifact_paths"
+          echo "PATHS_EOF"
+          echo "cache-path<<CACHE_PATHS_EOF"
+          printf '%s\n' "$cache_paths"
+          echo "CACHE_PATHS_EOF"
+        } >> "$GITHUB_OUTPUT"
+        printf 'artifact paths (%s):\n%s\n' "$VARIANT" "$artifact_paths"
+        printf 'cached paths (%s):\n%s\n' "$VARIANT" "$cache_paths"
+
+    # Hash every source, dependency, toolchain, and build-script input to the
+    # emitted module. The package lock and attribution generator are omitted:
+    # they affect only the cheap generated files, not the Rust module. git
+    # ls-tree resolves the PR merge tree, unlike hashFiles.
+    # Test targets never enter this production build, so exclude them instead
+    # of making a test-only edit rebuild the ~6.5-minute module. Inline
+    # #[cfg(test)] blocks remain part of their source file's hash. Standalone
+    # script tests and the WASM README MUST NOT invalidate the module cache.
+    # Keep setup-build-env hashed in full: its SDK pins and system tool setup
+    # can affect compiled output.
+    - name: Compute wasm cache key
+      id: key
+      shell: bash
+      env:
+        VARIANT: ${{ inputs.variant }}
+        CACHE_EPOCH: ${{ inputs.cache-epoch }}
+      run: |
+        basis=$(
+          {
+            git ls-tree -r HEAD -- \
+              Cargo.lock Cargo.toml .cargo scripts/wasm crates \
+              .github/actions/setup-build-env | \
+              node scripts/wasm/wasm-compiler-inputs.mjs --cache-inputs
+            printf 'mise-wasm-config\n'
+            git show HEAD:.config/mise.toml | awk '
+              /^\[tools\]/ { section = "tools"; next }
+              /^\[env\]/ { section = "env"; next }
+              /^\[tasks\./ { section = $0 }
+              section == "tools" && /^(node|rust|"github:WebAssembly\/binaryen") =/ { print }
+              section == "env" && /^(WASI_|CC_|CXX_|AR_|RANLIB_|CFLAGS_|CXXFLAGS_|CARGO_INCREMENTAL)/ { print }
+              (section == "[tasks.build-wasm]" || section == "[tasks.build-wasm-prod]") && /^(env\.|run =)/ { print }
+            '
+          }
+        )
+        if [ -z "$basis" ]; then
+          echo "::error::wasm cache basis resolved to nothing - refusing to key a cache on an empty tree"
+          exit 1
+        fi
+        hash=$(printf '%s\n' "$basis" | sha256sum | cut -d' ' -f1)
+        echo "key=wasm-${VARIANT}-${RUNNER_OS}-e${CACHE_EPOCH}-${hash}" >> "$GITHUB_OUTPUT"
+        printf 'cache basis:\n%s\n' "$basis"
+
+    # No restore-keys: partial-prefix hits could serve different source. GitHub
+    # exposes default-branch caches to PRs; PR-written caches remain branch-local.
+    - name: Restore built wasm module
+      id: cache
+      if: inputs.restore == 'true' && inputs.save != 'false'
+      uses: actions/cache@v6
+      with:
+        key: ${{ steps.key.outputs.key }}
+        path: ${{ steps.paths.outputs.cache-path }}
+
+    # Restore the resolved module paths rather than the complete artifact list:
+    # generated attribution files are recreated by each consumer after setup.
+    - name: Restore built wasm module (read-only)
+      id: restore
+      if: inputs.restore == 'true' && inputs.save == 'false'
+      uses: actions/cache/restore@v6
+      with:
+        key: ${{ steps.key.outputs.key }}
+        path: ${{ steps.paths.outputs.cache-path }}
+
+    # Without this the only evidence the cache works is an unexplained swing
+    # in job duration, which is a poor thing to debug from months later.
+    - name: Report cache status
+      shell: bash
+      env:
+        HIT: ${{ steps.cache.outputs.cache-hit || steps.restore.outputs.cache-hit }}
+        KEY: ${{ steps.key.outputs.key }}
+        VARIANT: ${{ inputs.variant }}
+        SAVE: ${{ inputs.save }}
+      run: |
+        if [ "$HIT" = "true" ]; then
+          echo "**WASM cache hit** (${VARIANT}) - restored, skipping the ~6.5 min build." >> "$GITHUB_STEP_SUMMARY"
+        elif [ "$SAVE" = "false" ]; then
+          echo "**WASM cache miss** (${VARIANT}) - restore-only action; the caller handles the miss." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "**WASM cache miss** (${VARIANT}) - building from source." >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "" >> "$GITHUB_STEP_SUMMARY"
+        echo "key: \`${KEY}\`" >> "$GITHUB_STEP_SUMMARY"

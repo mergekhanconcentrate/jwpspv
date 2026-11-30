@@ -1,0 +1,26 @@
+/* 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh */
+.rw-app .docs-tools {
+  margin-bottom: var(--sp-xl);
+}
+.rw-app .docs-tools ul {
+  flex-flow: row wrap;
+}
+.rw-app .docs-tools li {
+  max-width: 100%;
+}
+.rw-app .docs-convert-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-s) var(--sp-m);
+  align-items: center;
+  margin-bottom: var(--sp-m);
+}
+.rw-app .docs-convert-hint {
+  font-size: 0.78rem;
+  color: var(--ink-2);
+}
+/* The file input sits inside the label, so the label shows the input's keyboard focus. */
+.rw-app .docs-convert-btn:has(:focus-visible) {
+  outline: 2px solid var(--thread-text);
+  outline-offset: 2px;
+}

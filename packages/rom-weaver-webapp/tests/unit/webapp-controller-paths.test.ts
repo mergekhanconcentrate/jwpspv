@@ -1,0 +1,332 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  getDefaultSettings,
+  LOCAL_STORAGE_SETTINGS_ID,
+  serializeSettingsForStorage,
+  type SettingsState,
+} from "../../src/webapp/settings/settings-state.ts";
+import { createWebappRootController } from "../../src/webapp/webapp-controller.ts";
+import {
+  appPathHref,
+  matchAppRoute,
+  readCreatorModeFromSearch,
+  appendRequestedOutput,
+  removeCreatorModeFromSearch,
+  removeRequestedOutputFromSearch,
+} from "../../src/webapp/app-routes.ts";
+
+const appBase = vi.hoisted(() => ({ path: "/" }));
+vi.mock("../../src/webapp/app-base.ts", () => ({
+  get APP_BASE_PATH() {
+    return appBase.path;
+  },
+}));
+
+const createStorage = () => {
+  const entries = new Map<string, string>();
+  return {
+    getItem: (key: string) => entries.get(key) ?? null,
+    removeItem: (key: string) => {
+      entries.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      entries.set(key, value);
+    },
+  };
+};
+
+type Storage = ReturnType<typeof createStorage>;
+
+// Writes what another tab would have persisted. A settings object equal to the defaults
+// serializes to null, which is the schema's way of storing nothing at all.
+const persistExternalSettings = (storage: Storage, changes: Partial<SettingsState>) => {
+  const serialized = serializeSettingsForStorage({ ...getDefaultSettings(), ...changes });
+  if (serialized === null) storage.removeItem(LOCAL_STORAGE_SETTINGS_ID);
+  else storage.setItem(LOCAL_STORAGE_SETTINGS_ID, serialized);
+};
+
+const createController = ({
+  onConfirmViewLeave,
+  onCreatorViewRequested = vi.fn(() => true),
+  storage = createStorage(),
+}: {
+  onConfirmViewLeave?: (context: { currentView: string; nextView: string }) => boolean;
+  onCreatorViewRequested?: () => boolean;
+  storage?: Storage;
+} = {}) =>
+  createWebappRootController({
+    onApplySettings: vi.fn(),
+    onConfirmViewLeave,
+    onCreatorViewRequested,
+    onFocusField: vi.fn(),
+    onLocalizationChange: vi.fn(),
+    storage,
+  });
+
+beforeEach(() => {
+  appBase.path = "/";
+  window.history.replaceState({}, "", "/");
+});
+
+describe("hasDraftSettingsChanges", () => {
+  it("is false for an untouched draft and true once a field differs", () => {
+    const controller = createController();
+
+    expect(controller.hasDraftSettingsChanges()).toBe(false);
+
+    controller.updateDraftSetting("fixChecksum", !getDefaultSettings().fixChecksum);
+
+    expect(controller.hasDraftSettingsChanges()).toBe(true);
+  });
+
+  it("treats a numeric field retyped as a string with the same value as unchanged", () => {
+    const controller = createController();
+    const blockSize = getDefaultSettings().rvzBlockSize;
+
+    controller.updateDraftSetting("rvzBlockSize", String(blockSize));
+
+    expect(controller.getState().draftSettings.rvzBlockSize).toBe(String(blockSize));
+    expect(controller.hasDraftSettingsChanges()).toBe(false);
+  });
+});
+
+describe("reloadPersistedSettings", () => {
+  it("returns the current settings unchanged when storage holds the same values", () => {
+    const storage = createStorage();
+    const controller = createController({ storage });
+    const before = controller.getState().settings;
+
+    expect(controller.reloadPersistedSettings()).toBe(before);
+  });
+
+  it("adopts the persisted settings wholesale when the draft is untouched", () => {
+    const storage = createStorage();
+    const controller = createController({ storage });
+    persistExternalSettings(storage, { fixChecksum: !getDefaultSettings().fixChecksum });
+
+    controller.reloadPersistedSettings();
+
+    const state = controller.getState();
+    expect(state.settings.fixChecksum).toBe(!getDefaultSettings().fixChecksum);
+    expect(state.draftSettings.fixChecksum).toBe(state.settings.fixChecksum);
+  });
+
+  it("keeps the edited draft field while taking every other one from storage", () => {
+    const storage = createStorage();
+    const controller = createController({ storage });
+    controller.updateDraftSetting("rvzBlockSize", "262144");
+    persistExternalSettings(storage, { fixChecksum: !getDefaultSettings().fixChecksum, rvzBlockSize: 524288 });
+
+    controller.reloadPersistedSettings();
+
+    const state = controller.getState();
+    expect(state.settings.rvzBlockSize).toBe(524288);
+    expect(state.settings.fixChecksum).toBe(!getDefaultSettings().fixChecksum);
+    // The field the user was editing survives the reload; every untouched one follows storage.
+    expect(state.draftSettings.rvzBlockSize).toBe("262144");
+    expect(state.draftSettings.fixChecksum).toBe(state.settings.fixChecksum);
+  });
+});
+
+describe("selectView with a leave guard", () => {
+  it("keeps the current view when the guard refuses", () => {
+    window.history.replaceState({}, "", "/apply-patch");
+    const onConfirmViewLeave = vi.fn(() => false);
+    const controller = createController({ onConfirmViewLeave });
+
+    const view = controller.selectView("docs");
+
+    expect(view).toBe("patcher");
+    expect(controller.getState().currentView).toBe("patcher");
+    expect(onConfirmViewLeave).toHaveBeenCalledWith({ currentView: "patcher", nextView: "docs" });
+    expect(window.location.pathname).toBe("/apply-rom-patches");
+  });
+
+  it("moves on when the guard agrees", () => {
+    const onConfirmViewLeave = vi.fn(() => true);
+    const controller = createController({ onConfirmViewLeave });
+
+    expect(controller.selectView("docs")).toBe("docs");
+    expect(controller.getState().currentView).toBe("docs");
+  });
+
+  it("does not ask the guard when the view is unchanged", () => {
+    window.history.replaceState({}, "", "/apply-patch");
+    const onConfirmViewLeave = vi.fn(() => false);
+    const controller = createController({ onConfirmViewLeave });
+
+    expect(controller.selectView("patcher")).toBe("patcher");
+    expect(onConfirmViewLeave).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the default view when the creator cannot open", () => {
+    const onCreatorViewRequested = vi.fn(() => false);
+    const controller = createController({ onCreatorViewRequested });
+
+    expect(controller.selectView("creator")).toBe("patcher");
+    expect(onCreatorViewRequested).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the landing route at the app base", () => {
+  beforeEach(() => {
+    appBase.path = "/roms/";
+  });
+
+  it.each(["constructor", "toString", "__proto__"])("rejects inherited route names %s", (slug) => {
+    expect(matchAppRoute(`/roms/${slug}.html`)).toBeNull();
+    expect(matchAppRoute(`/roms/${slug}`)).toBeNull();
+  });
+
+  it.each(["weave", "weave-patches", "bundle", "bundle-patches"])("preserves the HTML alias for %s", (slug) => {
+    expect(matchAppRoute(`/roms/${slug}.html`)).toBe("weave");
+  });
+  it.each(["ppf-undo", "tools"])("resolves the HTML alias for %s to the PPF undo page", (slug) => {
+    expect(matchAppRoute(`/roms/${slug}.html`)).toBe("ppf-undo");
+  });
+
+  it("resolves a bare app base to the landing page, and every workflow slug to its own view", () => {
+    appBase.path = "/";
+    expect(matchAppRoute("/")).toBe("home");
+    expect(matchAppRoute("/index.html")).toBe("home");
+    for (const [route, view] of [
+      ["/apply", "patcher"],
+      ["/apply-patch", "patcher"],
+      ["/weave", "weave"],
+      ["/create", "creator"],
+      ["/create-patch", "creator"],
+      ["/create-rom-patch", "creator"],
+      ["/checksum", "checksum"],
+      ["/checksum.html", "checksum"],
+      ["/compress", "compress"],
+      ["/compress.html", "compress"],
+      ["/identify", "identify"],
+      ["/identify-rom", "identify"],
+      ["/test", "test"],
+      ["/test-rom", "test"],
+      ["/trim", "trim"],
+      ["/trim-rom", "trim"],
+    ] as const) {
+      expect(matchAppRoute(route)).toBe(view);
+    }
+    expect(matchAppRoute("/roms/", "/roms/")).toBe("home");
+    expect(matchAppRoute("/roms", "/roms/")).toBe("home");
+    expect(matchAppRoute("/missing")).toBeNull();
+  });
+
+  it("writes the app base back to the address bar when the landing page is selected", () => {
+    appBase.path = "/rom-weaver/";
+    window.history.replaceState({}, "", "/rom-weaver/create-rom-patch");
+    const controller = createController();
+    expect(controller.getState().currentView).toBe("creator");
+
+    controller.selectView("home");
+    expect(controller.getState().currentView).toBe("home");
+    expect(window.location.pathname).toBe("/rom-weaver/");
+
+    controller.selectView("patcher");
+    expect(window.location.pathname).toBe("/rom-weaver/apply-rom-patches");
+  });
+});
+
+describe("stable Identify routing", () => {
+  it.each(["/identify", "/identify-rom"])("opens %s with alpha tools disabled", (path) => {
+    const storage = createStorage();
+    persistExternalSettings(storage, { alphaToolsEnabled: false });
+    window.history.replaceState({}, "", path);
+    const controller = createController({ storage });
+    expect(controller.getState().currentView).toBe("identify");
+  });
+});
+
+describe("Create mode requests", () => {
+  it("reads only the supported modes", () => {
+    expect(readCreatorModeFromSearch("?mode=rom")).toBe("rom");
+    expect(readCreatorModeFromSearch("?guide=create&mode=cheats")).toBe("cheats");
+    expect(readCreatorModeFromSearch("?mode=codes")).toBeNull();
+    expect(readCreatorModeFromSearch("")).toBeNull();
+  });
+
+  it("drops only the mode and keeps the rest of the query as written", () => {
+    expect(removeCreatorModeFromSearch("?mode=rom&weave=/weaves/a.zip")).toBe("weave=/weaves/a.zip");
+    expect(removeCreatorModeFromSearch("?guide=create&mode&modes=1")).toBe("guide=create&modes=1");
+    expect(removeCreatorModeFromSearch("?mode=cheats")).toBe("");
+    expect(removeRequestedOutputFromSearch("?output=chd&mode=rom")).toBe("mode=rom");
+    expect(appendRequestedOutput("/compress-files", "chd")).toBe("/compress-files?output=chd");
+    expect(appendRequestedOutput("/create-rom-patch?mode=rom", "chd")).toBe("/create-rom-patch?mode=rom&output=chd");
+  });
+});
+
+describe("task entry routes", () => {
+  beforeEach(() => {
+    appBase.path = "/roms/";
+  });
+
+  it.each([
+    ["apply-cheats", "patcher"],
+    ["create-rom-cheat-patch", "creator"],
+  ] as const)("keeps %s on initialization and selecting its view", (slug, view) => {
+    window.history.replaceState({}, "", `/roms/${slug}/index.html`);
+    const controller = createController({});
+    expect(controller.getState().currentView).toBe(view);
+    expect(matchAppRoute(`/roms/${slug}.html`)).toBe(view);
+    expect(controller.selectView(view)).toBe(view);
+    expect(window.location.pathname).toBe(`/roms/${slug}/index.html`);
+    controller.selectView("checksum");
+    expect(window.location.pathname).toBe("/roms/file-checksum");
+  });
+});
+
+describe("descriptive URL migration", () => {
+  it.each([
+    ["apply-patches", "apply-rom-patches", "patcher"],
+    ["weave-patches", "weave-rom-patches", "weave"],
+    ["save-editor", "rom-save-editor", "save-editor"],
+    ["checksum", "file-checksum", "checksum"],
+    ["compress", "compress-files", "compress"],
+    ["convert", "convert-files", "convert"],
+    ["convert-rom", "convert-files", "convert"],
+    ["extract", "extract-files", "extract"],
+    ["test-rom", "rom-emulator", "test"],
+    ["play", "rom-emulator", "test"],
+    ["play-rom", "rom-emulator", "test"],
+    ["emulate", "rom-emulator", "test"],
+    ["emulator", "rom-emulator", "test"],
+  ] as const)("preserves %s aliases and selects %s canonically", (legacy, canonical, view) => {
+    for (const prefix of ["/", "/roms/"]) {
+      appBase.path = prefix;
+      for (const slug of [legacy, canonical]) {
+        for (const suffix of ["", "/", ".html", "/index.html"]) {
+          expect(matchAppRoute(`${prefix}${slug}${suffix}`)).toBe(view);
+        }
+      }
+      window.history.replaceState({}, "", `${prefix}${legacy}?guide=apply#console-storage`);
+      const storage = createStorage();
+      persistExternalSettings(storage, { alphaToolsEnabled: true });
+      const controller = createController({ storage });
+      expect(controller.getState().currentView).toBe(view);
+      expect(window.location.pathname).toBe(`${prefix}${canonical}`);
+      expect(window.location.search).toBe("?guide=apply");
+      expect(window.location.hash).toBe("#console-storage");
+      controller.selectView("home");
+      controller.selectView(view);
+      expect(window.location.pathname).toBe(`${prefix}${canonical}`);
+    }
+  });
+});
+
+describe("appPathHref", () => {
+  it("keeps root deployments on root paths", () => {
+    expect(appPathHref("/docs/faq", "/")).toBe("/docs/faq");
+    expect(appPathHref("apply-rom-patches", "/")).toBe("/apply-rom-patches");
+  });
+
+  it("re-roots rooted and bare paths on a sub-path base, keeping query and fragment", () => {
+    const base = "https://host.test/rom-weaver/";
+    expect(appPathHref("/docs/faq#files", base)).toBe("/rom-weaver/docs/faq#files");
+    expect(appPathHref("docs?highlight=a+b#x", base)).toBe("/rom-weaver/docs?highlight=a+b#x");
+    expect(appPathHref("//docs", base)).toBe("/rom-weaver/docs");
+  });
+});

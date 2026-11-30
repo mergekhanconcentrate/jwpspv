@@ -1,0 +1,102 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "always-update": true,
+  "bump-minor-pre-major": true,
+  "packages": {
+    ".": {
+      "package-name": "@rom-weaver/cli",
+      "draft": true,
+      "changelog-sections": [
+        { "type": "feat", "section": "Features" },
+        { "type": "ux", "section": "User Experience" },
+        { "type": "fix", "section": "Bug Fixes" },
+        { "type": "security", "section": "Security" },
+        { "type": "a11y", "section": "Accessibility" },
+        { "type": "i18n", "section": "Localization" },
+        { "type": "perf", "section": "Performance Improvements" },
+        { "type": "revert", "section": "Reverts" },
+        { "type": "docs", "section": "Documentation" },
+        { "type": "dx", "section": "Developer Experience" },
+        { "type": "deps", "section": "Dependencies" },
+        { "type": "chore", "section": "Internal" },
+        { "type": "refactor", "section": "Internal" },
+        { "type": "test", "section": "Internal" },
+        { "type": "build", "section": "Internal" },
+        { "type": "ci", "section": "Internal" }
+      ],
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "package.json",
+          "jsonpath": "$.optionalDependencies.*"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages[''].optionalDependencies.*"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages[?(@property.match(/^node_modules\\/@rom-weaver\\//))].version"
+        },
+        "packages/rom-weaver-webapp/package.json",
+        {
+          "type": "json",
+          "path": "packages/rom-weaver-webapp/package-lock.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/rom-weaver-webapp/package-lock.json",
+          "jsonpath": "$.packages[''].version"
+        },
+        "packages/rom-weaver-alias/package.json",
+        {
+          "type": "json",
+          "path": "packages/rom-weaver-alias/package.json",
+          "jsonpath": "$.dependencies.*"
+        },
+        "packages/rom-weaver-cli-platforms/darwin-arm64/package.json",
+        "packages/rom-weaver-cli-platforms/darwin-x64/package.json",
+        "packages/rom-weaver-cli-platforms/linux-arm64-musl/package.json",
+        "packages/rom-weaver-cli-platforms/linux-ia32-musl/package.json",
+        "packages/rom-weaver-cli-platforms/linux-x64-gnu/package.json",
+        "packages/rom-weaver-cli-platforms/linux-x64-musl/package.json",
+        "packages/rom-weaver-cli-platforms/win32-arm64-msvc/package.json",
+        "packages/rom-weaver-cli-platforms/win32-ia32-msvc/package.json",
+        "packages/rom-weaver-cli-platforms/win32-x64-msvc/package.json",
+        {
+          "type": "toml",
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.toml",
+          "jsonpath": "$..[?(@.path && @.version)].version"
+        },
+        {
+          "type": "toml",
+          "path": "crates/*/Cargo.toml",
+          "glob": true,
+          "jsonpath": "$..[?(@.path && @.version)].version"
+        },
+        {
+          "type": "toml",
+          "path": "vendor/*/Cargo.toml",
+          "glob": true,
+          "jsonpath": "$..[?(@.path && @.version)].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(!@.source)].version"
+        }
+      ]
+    }
+  }
+}

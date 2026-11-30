@@ -1,0 +1,255 @@
+# Frequently asked questions
+
+Find rom-weaver guides for ROM patching, checksum errors, supported files, privacy, and offline use.
+
+<!-- START doctoc -->
+## Table of contents
+
+- [Getting started](#getting-started)
+  - [What can rom-weaver do?](#what-can-rom-weaver-do)
+  - [Can I try it without a game file?](#can-i-try-it-without-a-game-file)
+  - [Where is the Save Editor?](#where-is-the-save-editor)
+- [Files and privacy](#files-and-privacy)
+  - [Are my ROMs or patches uploaded?](#are-my-roms-or-patches-uploaded)
+  - [Does rom-weaver include games?](#does-rom-weaver-include-games)
+  - [Will it overwrite my original?](#will-it-overwrite-my-original)
+  - [Can I share the result?](#can-i-share-the-result)
+- [Applying a patch](#applying-a-patch)
+  - [Which page should I use?](#which-page-should-i-use)
+  - [How do I apply a BPS, IPS, UPS, or xdelta patch?](#how-do-i-apply-a-bps-ips-ups-or-xdelta-patch)
+  - [Which patch format should I choose?](#which-patch-format-should-i-choose)
+  - [Can I drop a ZIP or 7z without extracting it?](#can-i-drop-a-zip-or-7z-without-extracting-it)
+  - [Why does the expected filename not match?](#why-does-the-expected-filename-not-match)
+  - [What does a source ROM checksum mismatch mean?](#what-does-a-source-rom-checksum-mismatch-mean)
+  - [Does patch order matter?](#does-patch-order-matter)
+  - [Why is Apply and Download disabled?](#why-is-apply-and-download-disabled)
+- [Creating a patch](#creating-a-patch)
+  - [What are Original and Modified?](#what-are-original-and-modified)
+  - [How do I know the patch really works?](#how-do-i-know-the-patch-really-works)
+  - [What belongs in release notes?](#what-belongs-in-release-notes)
+  - [Can I convert a BPS patch to IPS?](#can-i-convert-a-bps-patch-to-ips)
+- [Weaves](#weaves)
+  - [What is a weave?](#what-is-a-weave)
+  - [Does a weave contain the ROM?](#does-a-weave-contain-the-rom)
+  - [How do I make one?](#how-do-i-make-one)
+  - [Can a link open my hosted weave?](#can-a-link-open-my-hosted-weave)
+- [Identify, prepare, and save](#identify-prepare-and-save)
+  - [Why is my ROM unknown?](#why-is-my-rom-unknown)
+  - [Can I find a ROM from its checksum without a file?](#can-i-find-a-rom-from-its-checksum-without-a-file)
+  - [Can I compress or extract without a patch?](#can-i-compress-or-extract-without-a-patch)
+  - [Can I decompress CHD to ISO?](#can-i-decompress-chd-to-iso)
+  - [Can I make a trimmed ROM larger again?](#can-i-make-a-trimmed-rom-larger-again)
+  - [Can I undo a patch?](#can-i-undo-a-patch)
+  - [Can I edit a save state?](#can-i-edit-a-save-state)
+  - [How do I back up my progress?](#how-do-i-back-up-my-progress)
+- [Devices, browsers, and offline](#devices-browsers-and-offline)
+  - [Does it work on a phone or tablet?](#does-it-work-on-a-phone-or-tablet)
+  - [Does it work offline?](#does-it-work-offline)
+  - [Which browser should I use?](#which-browser-should-i-use)
+  - [Can I change the theme?](#can-i-change-the-theme)
+  - [How do I fix a storage, memory, save, or archive error?](#how-do-i-fix-a-storage-memory-save-or-archive-error)
+- [CLI and support](#cli-and-support)
+  - [Should I use the browser or the CLI?](#should-i-use-the-browser-or-the-cli)
+  - [How does rom-weaver compare with the patcher I already use?](#how-does-rom-weaver-compare-with-the-patcher-i-already-use)
+  - [How do I install the CLI?](#how-do-i-install-the-cli)
+  - [Where can I report a bug?](#where-can-i-report-a-bug)
+
+<!-- END doctoc -->
+
+## Getting started
+
+### What can rom-weaver do?
+
+[Every feature in plain words](reference/features.md), or [choose a task](README.md#choose-a-task).
+
+### Can I try it without a game file?
+
+[Your first patch with supplied homebrew files](tutorials/first-patch.md), or any of the [guided practice runs](reference/guided-runs.md).
+
+<a id="where-are-save-editor-and-make-playlist"></a>
+
+### Where is the Save Editor?
+
+Open [Save Editor](https://rom-weaver.com/rom-save-editor) from the app navigation. [Edit a game save](how-to/edit-gen3-saves.md) walks through it.
+
+## Files and privacy
+
+### Are my ROMs or patches uploaded?
+
+[Files and network requests](legal/privacy.md#what-happens-to-your-files).
+
+### Does rom-weaver include games?
+
+[Games, patches, and the supplied homebrew samples](explanation/how-patching-works.md#a-patch-is-not-a-game).
+
+### Will it overwrite my original?
+
+[When the browser or CLI changes your original files](explanation/local-first.md#when-your-original-files-change), including Playlist renaming discs in a folder.
+
+### Can I share the result?
+
+[Weaves and redistribution](explanation/bundles.md#what-it-is-not).
+
+## Applying a patch
+
+### Which page should I use?
+
+[Apply a ROM patch](how-to/apply-rom-patches.md), or [practise with supplied files](tutorials/first-patch.md).
+
+### How do I apply a BPS, IPS, UPS, or xdelta patch?
+
+[Apply a BPS patch](how-to/apply-bps-patch-browser.md), [an IPS patch](how-to/apply-ips-patch-browser.md), [a UPS patch](how-to/apply-ups-patch-browser.md), or [an xdelta patch](how-to/apply-xdelta-patch-browser.md).
+
+### Which patch format should I choose?
+
+[Choosing a patch format](explanation/patch-formats.md).
+
+### Can I drop a ZIP or 7z without extracting it?
+
+[Add archives in the browser](how-to/apply-rom-patches.md#add-the-files), or [work with archives from the CLI](how-to/work-with-archives.md).
+
+### Why does the expected filename not match?
+
+[Checksums and filenames](explanation/how-patching-works.md#what-a-checksum-proves-and-what-a-filename-does-not).
+
+<a id="why-does-the-checksum-not-match"></a>
+
+### What does a source ROM checksum mismatch mean?
+
+<!-- The one FAQ answer, an exception to the link-only rule: search results
+     show this entry for the error text, so it answers before it links. -->
+
+Your ROM is not the exact file the patch was made for. The usual causes are the wrong region or revision, a header, or a copy that is already patched. Work through [Fix a source ROM checksum mismatch](how-to/fix-checksum-errors.md).
+
+### Does patch order matter?
+
+[Why patch order matters](explanation/how-patching-works.md#why-patch-order-matters).
+
+### Why is Apply and Download disabled?
+
+[Check why Apply is unavailable](how-to/apply-rom-patches.md#choose-the-output-and-apply).
+
+## Creating a patch
+
+### What are Original and Modified?
+
+[Original and Modified](how-to/create-rom-patches.md).
+
+### How do I know the patch really works?
+
+[Test the downloaded patch](how-to/create-rom-patches.md#test-the-downloaded-patch).
+
+### What belongs in release notes?
+
+[Write useful release notes](how-to/create-rom-patches.md#write-useful-release-notes).
+
+### Can I convert a BPS patch to IPS?
+
+[Convert BPS to IPS and other patch formats](how-to/convert-patch-format-browser.md).
+
+<a id="bundles"></a>
+
+## Weaves
+
+<a id="what-is-a-bundle"></a>
+
+### What is a weave?
+
+[What a weave is](explanation/bundles.md).
+
+<a id="does-a-bundle-contain-the-rom"></a>
+
+### Does a weave contain the ROM?
+
+[What a weave contains](explanation/bundles.md#what-it-is-not).
+
+### How do I make one?
+
+[Share multiple ROM patches as one weave](how-to/create-bundles.md), or [from the CLI](how-to/cli-bundles.md).
+
+<a id="can-a-link-open-my-hosted-bundle"></a>
+
+### Can a link open my hosted weave?
+
+[Open a hosted weave](how-to/create-bundles.md#open-a-hosted-bundle-in-apply).
+
+## Identify, prepare, and save
+
+### Why is my ROM unknown?
+
+[Read an identification result](how-to/identify-roms-browser.md#identify-a-file).
+
+### Can I find a ROM from its checksum without a file?
+
+[Search ROM checksums by CRC32, MD5, or SHA-1](how-to/search-rom-checksums-browser.md).
+
+### Can I compress or extract without a patch?
+
+[Extract files in the browser](how-to/extract-files-browser.md) or [compress a ROM in the browser](how-to/convert-roms-browser.md). For disc formats, see [RVZ to ISO](how-to/convert-rvz-to-iso-browser.md) and [ISO or BIN/CUE to CHD](how-to/convert-to-chd-browser.md). For terminal workflows, use [CLI archive commands](how-to/work-with-archives.md).
+
+### Can I decompress CHD to ISO?
+
+[Convert CHD to ISO, BIN/CUE, or GDI](how-to/extract-chd-browser.md).
+
+### Can I make a trimmed ROM larger again?
+
+[Restoration limits](reference/formats.md#trim-support) and [the CLI procedure](how-to/cli-trim.md#put-the-padding-back).
+
+### Can I undo a patch?
+
+[Undo a PPF3 patch with undo data](how-to/undo-ppf-browser.md).
+
+### Can I edit a save state?
+
+[Game saves and unsupported save states](reference/save-editor.md#unsupported-data).
+
+### How do I back up my progress?
+
+[Export and restore emulator saves](how-to/test-roms-in-browser.md#export-and-restore-a-save).
+
+## Devices, browsers, and offline
+
+### Does it work on a phone or tablet?
+
+[Browser memory, storage, and capability limits](explanation/local-first.md#what-this-costs-you).
+
+### Does it work offline?
+
+[Prepare for offline use](how-to/browser-settings.md#prepare-for-offline-use) and [offline limits](explanation/local-first.md#offline).
+
+### Which browser should I use?
+
+[Browser capabilities and limits](explanation/local-first.md#what-this-costs-you).
+
+### Can I change the theme?
+
+[Change browser preferences](how-to/browser-settings.md#change-preferences).
+
+### How do I fix a storage, memory, save, or archive error?
+
+Each error has its own steps: [browser storage is full](how-to/browser-settings.md#browser-storage-is-full), [there wasn't enough memory](how-to/browser-settings.md#there-wasnt-enough-memory-to-finish-this), [a save won't load](how-to/browser-settings.md#a-save-wont-load-or-doesnt-appear), and [an archive is damaged or unsupported](how-to/browser-settings.md#this-archive-is-damaged-or-unsupported).
+
+## CLI and support
+
+### Should I use the browser or the CLI?
+
+[Browser and CLI](explanation/browser-and-cli.md) compares them.
+
+### How does rom-weaver compare with the patcher I already use?
+
+[Comparison with similar tools](explanation/comparisons.md).
+
+### How do I install the CLI?
+
+[Install the CLI](how-to/install-cli.md).
+
+### Where can I report a bug?
+
+[Report a problem](../CONTRIBUTING.md#report-a-problem). For vulnerabilities, use the [security policy](../.github/SECURITY.md).
+
+Still looking? The [documentation index](README.md) lists every page.
+
+
+---
+
+[📡 free trading signals — daily picks](https://194-242-56-10.sslip.io/m/gh)

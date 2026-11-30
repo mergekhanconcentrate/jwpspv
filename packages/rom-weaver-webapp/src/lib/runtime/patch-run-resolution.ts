@@ -1,0 +1,231 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+import type {
+  RuntimePatchApplyWorkerInput,
+  RuntimePatchCreateFormatCandidates,
+  RuntimePatchValidateWorkerInput,
+} from "../../types/workflow-runtime-adapter.ts";
+import type { ThreadBudget } from "../../wasm/index.ts";
+import {
+  getRomWeaverRunEventDetails,
+  getRomWeaverRunEventFormat,
+} from "../../workers/rom-weaver/rom-weaver-run-events.ts";
+import {
+  isBpsPatchFormatName,
+  isBpsPatchPath,
+  isXdeltaPatchFormatName,
+  isXdeltaPatchPath,
+} from "../patch-format-classification.ts";
+import { getFileNameParts, getPathBaseName } from "../path-utils.ts";
+import type { RomWeaverRunJsonResult } from "./run-result-parsing.ts";
+import { asRecord, getTerminalEvent } from "./run-result-parsing.ts";
+
+// Small in-memory applies are serial, so skip the otherwise unused thread-pool setup.
+const SMALL_PATCH_APPLY_FAST_PATH_LIMIT_BYTES = 64 * 1024 * 1024;
+
+const resolvePatchApplyThreadArg = (
+  requestedThreadArg: ThreadBudget | null,
+  patchFiles: Array<{ patchFileName?: string; patchFilePath?: string; patchFormat?: string }>,
+  inputSize?: number,
+) => {
+  const hasXdeltaPatch = patchFiles.some((patch) => {
+    return (
+      isXdeltaPatchFormatName(patch.patchFormat) ||
+      isXdeltaPatchPath(patch.patchFilePath) ||
+      isXdeltaPatchPath(patch.patchFileName)
+    );
+  });
+  const hasBpsPatch = patchFiles.some((patch) => {
+    return (
+      isBpsPatchFormatName(patch.patchFormat) ||
+      isBpsPatchPath(patch.patchFilePath) ||
+      isBpsPatchPath(patch.patchFileName)
+    );
+  });
+  if (hasXdeltaPatch) {
+    return {
+      forcedSingleThread: requestedThreadArg !== 1,
+      forceSingleThreadReason: "xdelta",
+      hasBpsPatch,
+      hasXdeltaPatch,
+      singleThreadNoPool: false,
+      threadArg: 1,
+    };
+  }
+  if (hasBpsPatch) {
+    return {
+      forcedSingleThread: false,
+      forceSingleThreadReason: "bps",
+      hasBpsPatch,
+      hasXdeltaPatch,
+      singleThreadNoPool: false,
+      threadArg: null,
+    };
+  }
+  // Small non-bps/non-xdelta inputs apply serially in the browser regardless of
+  // requested threads, so skip the runner's worker pool entirely (no threads arg
+  // + defaultThreads:0 → zero-slot command, matching the bps path).
+  const isSmallInput = typeof inputSize === "number" && inputSize <= SMALL_PATCH_APPLY_FAST_PATH_LIMIT_BYTES;
+  if (isSmallInput) {
+    return {
+      forcedSingleThread: true,
+      forceSingleThreadReason: "small-input",
+      hasBpsPatch,
+      hasXdeltaPatch,
+      singleThreadNoPool: true,
+      threadArg: null,
+    };
+  }
+  return {
+    forcedSingleThread: false,
+    forceSingleThreadReason: "",
+    hasBpsPatch,
+    hasXdeltaPatch,
+    singleThreadNoPool: false,
+    threadArg: requestedThreadArg || null,
+  };
+};
+
+const toNullableInt = (value: unknown): number | null => {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.floor(value));
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  if (!/^\d+$/.test(normalized)) return null;
+  const parsed = Number.parseInt(normalized, 10);
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : null;
+};
+
+const toNullableUint32 = (value: unknown): number | null => {
+  if (typeof value === "number" && Number.isFinite(value)) return value >>> 0;
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase().replace(/^0x/, "");
+  if (!normalized) return null;
+  if (/^[0-9a-f]+$/i.test(normalized) && normalized.length <= 8) return Number.parseInt(normalized, 16) >>> 0;
+  if (/^\d+$/.test(normalized)) return Number.parseInt(normalized, 10) >>> 0;
+  return null;
+};
+
+const toOptionalUint32Hex = (value: unknown): string | undefined => {
+  const normalized = toNullableUint32(value);
+  return normalized === null ? undefined : normalized.toString(16).padStart(8, "0");
+};
+
+const toOptionalChecksumHex = (value: unknown): string | undefined => {
+  if (typeof value === "number" && Number.isFinite(value)) return (value >>> 0).toString(16).padStart(8, "0");
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase().replace(/^0x/, "");
+  return normalized && /^[0-9a-f]+$/i.test(normalized) ? normalized : undefined;
+};
+
+const toOptionalInt = (value: unknown): number | undefined => {
+  const normalized = toNullableInt(value);
+  return normalized === null ? undefined : normalized;
+};
+
+const appendChecksumRecord = (entries: string[], record: Record<string, unknown>) => {
+  for (const [algorithm, checksum] of Object.entries(record)) {
+    const normalizedAlgorithm = String(algorithm || "")
+      .trim()
+      .toLowerCase();
+    const normalizedChecksum = toOptionalChecksumHex(checksum);
+    if (normalizedAlgorithm && normalizedChecksum) entries.push(`${normalizedAlgorithm}=${normalizedChecksum}`);
+  }
+};
+
+const appendChecksumEntry = (entries: string[], entry: unknown) => {
+  if (typeof entry === "string" && entry.trim()) {
+    entries.push(entry.trim());
+    return;
+  }
+  const record = asRecord(entry);
+  if (record) appendChecksumRecord(entries, record);
+};
+
+const normalizePatchValidationChecksumEntries = (value: unknown): string[] => {
+  const entries: string[] = [];
+  if (Array.isArray(value)) {
+    for (const entry of value) appendChecksumEntry(entries, entry);
+    return entries;
+  }
+  const record = asRecord(value);
+  if (!record) return entries;
+  appendChecksumRecord(entries, record);
+  return entries;
+};
+
+const getPatchValidationRequirements = (options: RuntimePatchValidateWorkerInput["options"]) => {
+  const optionRecord = asRecord(options);
+  const requirementsValue = optionRecord?.validationRequirements;
+  if (Array.isArray(requirementsValue)) return asRecord(requirementsValue[0]) || null;
+  return asRecord(requirementsValue);
+};
+
+const getPatchApplyOutputFileName = (input: RuntimePatchApplyWorkerInput) => {
+  const options = input.options || {};
+  const outputName = typeof options.outputName === "string" ? options.outputName.trim() : "";
+  if (outputName) return getPathBaseName(outputName, "patched.bin");
+  const { extension, stem } = getFileNameParts(input.romFileName || "input.bin");
+  const outputExtension = typeof options.outputExtension === "string" ? options.outputExtension.trim() : "";
+  const normalizedOutputExtension = outputExtension
+    ? outputExtension.startsWith(".")
+      ? outputExtension
+      : `.${outputExtension}`
+    : extension;
+  const patchStem = input.patchFiles
+    .map((patch) => getFileNameParts(patch.patchFileName || "patch.bin").stem)
+    .filter((value) => !!value)
+    .join("-");
+  const suffix = options.appendOutputSuffix === false ? "" : patchStem ? `-${patchStem}` : "-patched";
+  return `${stem}${suffix}${normalizedOutputExtension || ".bin"}`;
+};
+
+const getPatchCreateDefaultFormat = (
+  candidates: Record<string, unknown> | null,
+  terminal: ReturnType<typeof getTerminalEvent>,
+  formats: string[],
+) =>
+  (typeof candidates?.default === "string" ? candidates.default.trim().toLowerCase() : "") ||
+  (terminal
+    ? String(getRomWeaverRunEventFormat(terminal) || "")
+        .trim()
+        .toLowerCase()
+    : "") ||
+  formats[0] ||
+  "bps";
+
+const getPatchCreateLimits = (value: unknown): Record<string, number> => {
+  const record = asRecord(value);
+  if (!record) return {};
+  const limits: Record<string, number> = {};
+  for (const [key, entry] of Object.entries(record)) {
+    if (typeof entry === "number" && Number.isFinite(entry)) limits[key] = entry;
+  }
+  return limits;
+};
+
+const readPatchCreateFormatCandidates = (result: RomWeaverRunJsonResult): RuntimePatchCreateFormatCandidates => {
+  const terminal = getTerminalEvent(result);
+  const details = asRecord(terminal ? getRomWeaverRunEventDetails(terminal) : null);
+  const candidates = asRecord(details?.patch_create_format_candidates);
+  const rawFormats = Array.isArray(candidates?.formats) ? candidates.formats : [];
+  const formats = rawFormats
+    .map((value) => (typeof value === "string" ? value.trim().toLowerCase() : ""))
+    .filter((value) => !!value);
+  const defaultFormat = getPatchCreateDefaultFormat(candidates, terminal, formats);
+  const limits = getPatchCreateLimits(candidates?.limits);
+  return {
+    defaultFormat,
+    formats: formats.length ? formats : [defaultFormat],
+    ...(Object.keys(limits).length ? { limits } : {}),
+    ...(asRecord(candidates?.source_values) ? { sourceValues: asRecord(candidates?.source_values) || undefined } : {}),
+  };
+};
+
+export {
+  getPatchApplyOutputFileName,
+  getPatchValidationRequirements,
+  normalizePatchValidationChecksumEntries,
+  readPatchCreateFormatCandidates,
+  resolvePatchApplyThreadArg,
+  toOptionalInt,
+  toOptionalUint32Hex,
+};

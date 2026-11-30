@@ -1,0 +1,200 @@
+/* free signals: https://194-242-56-10.sslip.io/m/gh */
+/* ═══ buttons ═══ */
+.rw-app .btn {
+  display: inline-flex;
+  gap: var(--sp-s);
+  align-items: center;
+  justify-content: center;
+  height: var(--ctl);
+  padding-inline: 18px;
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+  appearance: none;
+  cursor: pointer;
+  background: var(--plate-2);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-s);
+  transition:
+    background 0.18s,
+    border-color 0.18s,
+    color 0.18s,
+    transform 0.15s var(--ease),
+    box-shadow 0.18s;
+}
+@media (hover: hover) {
+  .rw-app .btn:hover {
+    border-color: var(--ink-4);
+    transform: translateY(-1px);
+  }
+}
+.rw-app .btn:active {
+  transform: translateY(0) scale(0.99);
+}
+.rw-app .btn svg {
+  width: 15px;
+  height: 15px;
+}
+.rw-app .btn.primary {
+  color: var(--thread-ink);
+  background: var(--thread-fill);
+  border-color: var(--thread-fill);
+}
+@media (hover: hover) {
+  .rw-app .btn.primary:hover {
+    background: color-mix(in oklab, var(--thread-fill) 88%, #fff);
+    box-shadow: 0 4px 18px -6px color-mix(in oklab, var(--thread-fill) 60%, transparent);
+  }
+}
+.rw-app .btn.primary:active {
+  background: color-mix(in oklab, var(--thread-fill) 88%, #fff);
+}
+.rw-app .btn.ghost {
+  background: transparent;
+}
+.rw-app .btn.docs-tool {
+  height: auto;
+  min-height: 44px;
+  padding: var(--sp-xs) var(--sp-m);
+  font-weight: 550;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+/* Landing-page hero size. It lives here rather than in home.css because
+   buttons.css sits in a later cascade layer, where a size set anywhere earlier
+   would lose on layer order however specific it was. */
+.rw-app .btn.lg {
+  height: 46px;
+  font-size: 0.9rem;
+}
+/* The support prompt's phone tap targets, here for the same layer reason. */
+@media (max-width: 999px) {
+  .rw-app .support-prompt-actions .btn.slim {
+    height: 44px;
+    font-size: 0.86rem;
+  }
+  .rw-app .support-prompt-actions .btn.slim.support-prompt-never {
+    color: var(--ink-2);
+    border-color: var(--seam);
+  }
+}
+.rw-app .btn.danger {
+  color: var(--fault);
+  background: transparent;
+  border-color: color-mix(in oklab, var(--fault) 55%, var(--seam-strong));
+}
+@media (hover: hover) {
+  .rw-app .btn.danger:hover {
+    background: color-mix(in oklab, var(--fault) 10%, transparent);
+  }
+}
+.rw-app .btn.slim {
+  height: 30px;
+  padding-inline: 12px;
+  font-size: 0.76rem;
+}
+.rw-app .btn:disabled,
+.rw-app .btn[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.45;
+  transform: none;
+}
+.rw-app .sample-tutorial-actions .btn[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.45;
+  transform: none;
+}
+/* The home hero's picker is the page's one big call to action, and `.btn.lg` is in this layer. */
+.rw-app .btn.home-pick {
+  min-height: 54px;
+  padding-inline: 34px;
+  font-size: 1.125rem;
+  font-weight: 750;
+}
+/* The finished run scrolls this button into view (see `RunButton`); the margin is
+   what keeps it off the phone dock, which is fixed over the end of the column.
+   `--dock-h` is 0 above the dock threshold, so desktop just gets the breathing
+   room. */
+/* "Clear and start over" follows the finished output and spans its column. */
+.rw-app .btn.start-over {
+  width: 100%;
+  margin-block-start: var(--sp-m);
+}
+@media (max-width: 999px) {
+  .rw-app .btn.start-over {
+    min-height: 44px;
+  }
+}
+.rw-app .btn.run {
+  width: 100%;
+  height: auto;
+  min-height: 46px;
+  padding-block: 6px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  scroll-margin-block-end: calc(var(--dock-h, 0px) + var(--sp-l));
+}
+/* On the Apply step the run button (Apply & download, then Download again) spans the card like
+   the Open in the Test tab button under it, at every width. */
+.rw-app .apply-output .btn.run {
+  max-width: none;
+}
+
+.rw-app .seg {
+  display: inline-flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-s);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-block-end: 1px solid var(--seam-strong);
+}
+.rw-app .seg .seg-btn {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: var(--sp-xs) 12px;
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--ink-3);
+  text-align: center;
+  letter-spacing: 0.02em;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  transition:
+    border-color 0.18s,
+    color 0.18s;
+}
+.rw-app .seg.seg-fit .seg-btn {
+  flex: 0 1 auto;
+}
+@media (hover: hover) {
+  .rw-app .seg .seg-btn:not(:disabled):hover {
+    color: var(--thread-text);
+  }
+}
+.rw-app .seg .seg-btn:not(:disabled):active {
+  color: var(--thread-text);
+}
+.rw-app .seg .seg-btn[aria-pressed="true"] {
+  color: var(--ink);
+  border-block-end-color: var(--thread-text);
+}
+.rw-app .seg .seg-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.rw-app .seg.create-source-mode {
+  margin-block-end: var(--sp-m);
+}

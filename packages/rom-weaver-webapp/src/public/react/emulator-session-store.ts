@@ -1,0 +1,269 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+import { useSyncExternalStore } from "react";
+import { subscribeWorkbenchRunStart } from "../../lib/activity-store.ts";
+import type { BrowserMsu1Plan } from "../../platform/browser/browser-msu1-api.ts";
+import type { RetainedRuntimeOutput } from "../../storage/vfs/types.ts";
+import { clearEmulatorSavePreview } from "../../storage/browser/emulator-saves.ts";
+import { createStore } from "../../webapp/vanilla-store.ts";
+import { loadEmulatorRom, releaseLoadedEmulatorRom } from "./components/emulator-load-rom.ts";
+
+type EmulatorSessionSource = "apply" | "local";
+
+type EmulatorSessionEntry = {
+  checksum?: string;
+  id: string;
+  fileName: string;
+  platform?: string;
+  core?: string;
+  artifact?: Pick<RetainedRuntimeOutput, "dispose" | "getBlob" | "getFile">;
+  source: EmulatorSessionSource;
+  originalFile?: File;
+  sizeBytes: number;
+  expandedSizeBytes?: number;
+  savePreviewRevision?: number;
+  pendingMsu1Files?: File[];
+  msu1Pack?: BrowserMsu1Plan;
+  /**
+   * The playable bytes. The player mints a fresh object URL per mount from
+   * this blob: EmulatorJS revokes the game URL it is given once it has read
+   * it, so a stored URL would die after the first run (stop → play failed
+   * with a network error).
+   */
+  blob?: Blob;
+  /** Frees the browser-storage file behind `blob`, when `blob` reads from one. Called once, with the entry. */
+  releaseRom?: () => Promise<void>;
+};
+
+type EmulatorSessionState = {
+  entries: EmulatorSessionEntry[];
+  currentGameId: string | null;
+};
+
+const store = createStore<EmulatorSessionState>(() => ({
+  currentGameId: null,
+  entries: [],
+}));
+
+// The disc-sized game another action closed, so the Test view can say why it is gone.
+const closedGameStore = createStore<{ fileName: string | null }>(() => ({ fileName: null }));
+
+const setClosedGameName = (fileName: string | null) => {
+  if (closedGameStore.getState().fileName !== fileName) closedGameStore.setState({ fileName });
+};
+
+const disposeMsu1Pack = (pack: BrowserMsu1Plan | undefined) => {
+  void pack?.dispose().catch((error: unknown) => console.warn("Could not release the MSU-1 pack", error));
+};
+
+const disposeEntryResources = (entry: EmulatorSessionEntry) => {
+  if (entry.checksum) clearEmulatorSavePreview(entry.checksum);
+  void Promise.resolve(entry.releaseRom?.()).catch(() => undefined);
+  void Promise.resolve(entry.artifact?.dispose()).catch(() => undefined);
+  disposeMsu1Pack(entry.msu1Pack);
+};
+
+const setMsu1Files = (id: string, files: File[]) => {
+  store.setState((state) => ({
+    entries: state.entries.map((entry) =>
+      entry.id === id && entry.core === "snes" ? { ...entry, pendingMsu1Files: files } : entry,
+    ),
+  }));
+};
+
+const finishMsu1Pack = (id: string, files: File[], pack?: BrowserMsu1Plan) => {
+  let accepted = false;
+  store.setState((state) => ({
+    entries: state.entries.map((entry) => {
+      if (entry.id !== id || entry.pendingMsu1Files !== files) return entry;
+      accepted = true;
+      if (pack) disposeMsu1Pack(entry.msu1Pack);
+      return { ...entry, pendingMsu1Files: undefined, msu1Pack: pack ?? entry.msu1Pack };
+    }),
+  }));
+  return accepted;
+};
+
+const removeMsu1Pack = (id: string) => {
+  store.setState((state) => ({
+    entries: state.entries.map((entry) => {
+      if (entry.id !== id) return entry;
+      disposeMsu1Pack(entry.msu1Pack);
+      return { ...entry, pendingMsu1Files: undefined, msu1Pack: undefined };
+    }),
+  }));
+};
+
+const restartCurrentGameWithSave = (id: string) => {
+  store.setState((state) => ({
+    entries: state.entries.map((entry) =>
+      entry.id === id ? { ...entry, savePreviewRevision: (entry.savePreviewRevision ?? 0) + 1 } : entry,
+    ),
+  }));
+};
+
+const addEntry = (entry: EmulatorSessionEntry) => {
+  store.setState((state) => {
+    for (const existing of state.entries) {
+      if (existing !== entry) disposeEntryResources(existing);
+    }
+    return { currentGameId: entry.id, entries: [entry] };
+  });
+  setClosedGameName(null);
+};
+
+const prepareEntry = async (id: string): Promise<Blob | null> => {
+  const entry = store.getState().entries.find((candidate) => candidate.id === id);
+  if (!entry) return null;
+  if (entry.blob) return entry.blob;
+  if (!entry.artifact) return null;
+  // The retained output lives until the entry is disposed, so the player can read it from storage without a copy.
+  const blob = entry.artifact.getFile ? await entry.artifact.getFile() : await entry.artifact.getBlob();
+  const loaded = await loadEmulatorRom(blob, entry.fileName);
+  // A prepared disc bundle MUST replace its source so EmulatorJS can load the generated playlist.
+  const usesLoaded = loaded.expandedSizeBytes !== undefined;
+  const preparedBlob = usesLoaded ? loaded.blob : blob;
+  if (!usesLoaded) releaseLoadedEmulatorRom(loaded);
+  let accepted = false;
+  store.setState((state) => {
+    const current = state.entries.find((candidate) => candidate.id === id);
+    // A prepare that finished first keeps its blob; this one's stored copy is released below.
+    if (!current || current.artifact !== entry.artifact || current.blob) return {};
+    accepted = true;
+    return {
+      entries: state.entries.map((candidate) =>
+        candidate.id === id
+          ? {
+              ...candidate,
+              blob: preparedBlob,
+              checksum: loaded.checksum,
+              ...(usesLoaded && loaded.release ? { releaseRom: loaded.release } : {}),
+              ...(loaded.expandedSizeBytes === undefined
+                ? {}
+                : {
+                    expandedSizeBytes: loaded.expandedSizeBytes,
+                    fileName: loaded.fileName,
+                    sizeBytes: loaded.blob.size,
+                  }),
+            }
+          : candidate,
+      ),
+    };
+  });
+  if (accepted) return preparedBlob;
+  if (usesLoaded) releaseLoadedEmulatorRom(loaded);
+  const current = store.getState().entries.find((candidate) => candidate.id === id);
+  return current?.artifact === entry.artifact ? (current.blob ?? null) : null;
+};
+
+// A game this large is a disc; smaller ones cost little to keep.
+const LARGE_GAME_BYTES = 128 * 1024 * 1024;
+
+const isLargeEntry = (entry: EmulatorSessionEntry) =>
+  Math.max(entry.sizeBytes, entry.expandedSizeBytes ?? 0) +
+    (entry.msu1Pack?.sources.reduce((bytes, file) => bytes + file.size, 0) ?? 0) >
+  LARGE_GAME_BYTES;
+
+/**
+ * Release a disc-sized game before the page reads another disc or another action runs. A hidden Test view only
+ * pauses its game, which keeps the disc's file-system copy and the core's heap in the page. Together with the next
+ * disc or the action's memory, that can exceed an iOS tab's memory limit. `announce` tells the Test view that the
+ * game was closed; callers that load a replacement leave it unset.
+ */
+const releaseLargeEntries = ({ announce = false }: { announce?: boolean } = {}) => {
+  let closedName: string | undefined;
+  store.setState((state) => {
+    const large = state.entries.filter(isLargeEntry);
+    if (!large.length) return {};
+    for (const entry of large) disposeEntryResources(entry);
+    closedName = large[0]?.fileName;
+    return {
+      currentGameId: large.some((entry) => entry.id === state.currentGameId) ? null : state.currentGameId,
+      entries: state.entries.filter((entry) => !large.includes(entry)),
+    };
+  });
+  if (announce && closedName) setClosedGameName(closedName);
+};
+
+/** Release a disc-sized game each time a workflow starts a run. Returns the unsubscribe function. */
+const releaseLargeEntriesOnRunStart = () => subscribeWorkbenchRunStart(() => releaseLargeEntries({ announce: true }));
+
+const dismissClosedGameNotice = () => setClosedGameName(null);
+
+const getClosedGameName = () => closedGameStore.getState().fileName;
+
+const useClosedGameName = () => useSyncExternalStore(closedGameStore.subscribe, getClosedGameName, getClosedGameName);
+
+const getApplyEntry = (fileName?: string) =>
+  store.getState().entries.find((entry) => entry.source === "apply" && (!fileName || entry.fileName === fileName));
+
+const setCurrentGame = (id: string | null) => {
+  store.setState((state) => {
+    if (id && !state.entries.some((entry) => entry.id === id)) return {};
+    return { currentGameId: id };
+  });
+};
+
+const disposeEntry = (id: string) => {
+  store.setState((state) => {
+    const entry = state.entries.find((candidate) => candidate.id === id);
+    if (!entry) return {};
+    disposeEntryResources(entry);
+    return {
+      currentGameId: state.currentGameId === id ? null : state.currentGameId,
+      entries: state.entries.filter((candidate) => candidate.id !== id),
+    };
+  });
+};
+
+/** Close every game, as Reset page does before it removes the stored files the games read. */
+const disposeAllEntries = () => {
+  store.setState((state) => {
+    if (!state.entries.length) return {};
+    for (const entry of state.entries) disposeEntryResources(entry);
+    return { currentGameId: null, entries: [] };
+  });
+  setClosedGameName(null);
+};
+
+const clearApplyEntries = () => {
+  store.setState((state) => {
+    const applyEntries = new Set(state.entries.filter((entry) => entry.source === "apply").map((entry) => entry.id));
+    for (const entry of state.entries) {
+      if (entry.source === "apply") disposeEntryResources(entry);
+    }
+    return {
+      currentGameId: state.currentGameId && applyEntries.has(state.currentGameId) ? null : state.currentGameId,
+      entries: state.entries.filter((entry) => entry.source !== "apply"),
+    };
+  });
+};
+
+const subscribe = (listener: () => void) => store.subscribe(() => listener());
+const getSnapshot = () => store.getState();
+
+const useEmulatorSession = () => useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+const getEmulatorSessionState = () => store.getState();
+
+export type { EmulatorSessionEntry };
+export {
+  addEntry,
+  clearApplyEntries,
+  dismissClosedGameNotice,
+  disposeAllEntries,
+  disposeEntry,
+  finishMsu1Pack,
+  getApplyEntry,
+  getClosedGameName,
+  getEmulatorSessionState,
+  isLargeEntry,
+  prepareEntry,
+  releaseLargeEntries,
+  releaseLargeEntriesOnRunStart,
+  removeMsu1Pack,
+  restartCurrentGameWithSave,
+  setCurrentGame,
+  setMsu1Files,
+  useClosedGameName,
+  useEmulatorSession,
+};

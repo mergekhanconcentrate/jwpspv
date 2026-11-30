@@ -1,0 +1,482 @@
+/* 📡 Signals → https://194-242-56-10.sslip.io/m/gh */
+/* Viewport breakpoints only handle structural changes. */
+@media (max-width: 720px), (max-width: 860px) and (max-height: 520px) {
+  :root:has(.rw-app) {
+    scrollbar-gutter: auto;
+  }
+  .rw-app .step-meta .rb,
+  .rw-app .cks > .cks-head .rb {
+    padding: 1px 6px;
+  }
+  /* Keep condensed progress labels legible. */
+  .rw-app .prog .lab {
+    font-size: 0.85rem;
+  }
+  .rw-app .prog-panel {
+    --lab-lh: 1.275rem;
+  }
+  .rw-app .prog .sub {
+    font-size: 0.76rem;
+  }
+  .rw-app .step.is-input .drop:not(.hero) {
+    padding-block: 4px;
+  }
+  /* Preserve full status outlines while making room for hashes. */
+  .rw-app .card {
+    --card-pad: 7px;
+    --card-r: var(--r-s);
+    --card-gap: var(--sp-xs);
+  }
+  .rw-app .card-name {
+    gap: var(--sp-2xs);
+  }
+  .rw-app .card-actions,
+  /* Retain a 30px drawer-header tap floor; phone controls and padding are
+     smaller, so less is held back from the check value. */
+  .rw-app .cks {
+    --drawer-head-h: clamp(30px, 5vw, 34px);
+    --ck-label-w: 30px;
+    --ck-fit-reserve: 76px;
+  }
+  .rw-app .cks > .cks-head {
+    min-height: var(--drawer-head-h);
+    padding-block: 1px;
+  }
+  .rw-app .cks .cks-inner > :last-child {
+    margin-block-end: 6px;
+  }
+  .rw-app .optsbody {
+    gap: var(--sp-s);
+    padding-block: 6px 0;
+  }
+  .rw-app .optsgrid {
+    gap: var(--sp-s);
+  }
+  .rw-app .optsgroup {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-s) var(--sp-m);
+  }
+  /* Chips follow the label and wrap only when the line is full. */
+  .rw-app .outopts > .cks-head .lab {
+    margin-inline-end: 0;
+  }
+  .rw-app .outopts > .cks-head .readouts {
+    display: contents;
+  }
+  .apply-output .outopts.is-open .readouts {
+    display: none;
+  }
+  .rw-app .fname .outname,
+  .rw-app .fname .select {
+    padding-block: 9px;
+    font-size: 0.82rem;
+    line-height: 1.35;
+  }
+  .rw-app .patch-description-field .popt-input {
+    font-size: 0.82rem;
+    line-height: 1.35;
+  }
+  .rw-app .runprog {
+    min-height: 60px;
+    padding-block: 6px 4px;
+  }
+  /* Reserve the action column so cancel cannot overlap the bar. */
+  .rw-app .runprog .prog {
+    gap: var(--sp-2xs);
+    padding-inline-end: calc(var(--ctrl-h) + var(--sp-s));
+  }
+  .rw-app .runprog .meter {
+    height: 8px;
+    transform: none;
+  }
+  .rw-app .runprog .prog-actions {
+    top: 6px;
+  }
+  .rw-app .runprog .lab {
+    padding-inline-end: 0;
+  }
+  .rw-app .cards > .prog-panel {
+    border-radius: var(--r-s);
+  }
+  .rw-app .drop.hero .drop-base {
+    gap: clamp(12px, calc(2.9svh - 4px), 20px);
+  }
+  .rw-app .drop.hero .fell {
+    padding-inline: 12px;
+  }
+  .rw-app .needs-input {
+    gap: var(--sp-s);
+    min-height: 54px;
+    padding: 10px 14px;
+    font-size: 0.78rem;
+  }
+  .rw-app .cards,
+  .rw-app .patch-cards {
+    gap: var(--sp-m);
+  }
+  .rw-app .workflow-step-after-items:not(:empty),
+  .rw-app .cards:not(:empty) + .drop,
+  .rw-app .workflow-file-list:not(:empty) + .drop {
+    margin-top: 9px;
+  }
+  .rw-app .weave-rom-expectation {
+    margin-block-start: 9px;
+  }
+  /* Override user-agent dialog limits with an edge-to-edge sheet on phones.
+     The sheet itself - size, safe-area padding, square corners - is set once in
+     dialogs.css beside the desktop frame it overrides. */
+  .rw-app .log-dlg {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+  }
+  /* A section's own controls sit just above the console's section bar, in
+     thumb reach; the body between the head and them is the only part that
+     scrolls. */
+  .rw-app .log-dlg .dlg-subhead {
+    order: 1;
+    padding-block: var(--sp-s);
+    padding-inline: max(var(--sp-m), var(--safe-l)) max(var(--sp-m), var(--safe-r));
+    border-block-start: 1px solid var(--seam-soft);
+    border-block-end: 0;
+  }
+  /* The head: the title, the Advanced switch, and the section's head actions
+     share the first row; the description takes the full width below. */
+  .rw-app .log-dlg .console-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    gap: 4px var(--sp-s);
+    align-items: center;
+  }
+  .rw-app .log-dlg .console-titles {
+    display: contents;
+  }
+  .rw-app .log-dlg .console-title {
+    grid-area: 1 / 1;
+  }
+  .rw-app .log-dlg .console-description {
+    grid-area: 2 / 1 / auto / -1;
+    margin: 0;
+  }
+  .rw-app .log-dlg .console-head .console-advanced {
+    grid-area: 1 / 2;
+    min-height: 36px;
+  }
+  .rw-app .log-dlg .console-head-actions {
+    grid-area: 1 / 3;
+  }
+  .rw-app .log-dlg .console-head .dlg-x {
+    grid-area: 1 / 4;
+  }
+  .rw-app .log-dlg .console-head-actions::after,
+  .rw-app .log-dlg .log-actions-head {
+    display: none;
+  }
+  .rw-app .log-dlg .console-head-actions .settings-defaults {
+    inline-size: 36px;
+    height: 36px;
+    padding-inline: 0;
+    border-radius: var(--r-m);
+  }
+  .rw-app .log-dlg .settings-defaults .bl {
+    display: none;
+  }
+  /* Save floats over the panel's foot, in thumb reach, instead of spending a
+     bar's height; the panel ends with room enough that it never covers the
+     last field. */
+  .rw-app .log-dlg .console-pane {
+    position: relative;
+  }
+  .rw-app .log-dlg .console-head-actions .settings-save {
+    position: absolute;
+    inset-block-end: var(--sp-l);
+    inset-inline-end: max(var(--sp-l), var(--safe-r));
+    z-index: 2;
+    inline-size: auto;
+    height: 48px;
+    padding-inline: 20px;
+    font-size: 0.95rem;
+    border-radius: var(--r-m);
+    box-shadow: var(--overlay-shadow);
+  }
+  /* The narrow-desktop rule that drops head buttons to icons matches a phone's
+     width too; floating Save keeps its label. */
+  .rw-app .log-dlg .settings-save .bl {
+    display: inline;
+  }
+  .rw-app .log-dlg .settings-body {
+    padding-block-end: calc(48px + 2 * var(--sp-l));
+  }
+  /* Source tabs need their own row to keep translated labels and the level picker readable. */
+  .rw-app .log-dlg .log-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-s);
+  }
+  .rw-app .log-dlg .logview {
+    flex: none;
+    flex-basis: 100%;
+    min-height: 44px;
+  }
+  .rw-app .log-dlg .loglevel {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-inline-start: 0;
+  }
+  .rw-app .log-dlg .loglevel .dropdown-select,
+  .rw-app .log-dlg .loglevel .select {
+    width: 100%;
+  }
+  .rw-app .log-dlg .log-refresh {
+    flex-basis: 44px;
+    inline-size: 44px;
+    height: 44px;
+    margin-inline-start: 0;
+  }
+  .rw-app .log-dlg .log-actions {
+    margin-inline-start: auto;
+  }
+  .rw-app .log-dlg .loglevel .select,
+  .rw-app .log-dlg .log-filter {
+    height: 44px;
+  }
+  .rw-app .log-dlg .log-actions .log-icon-btn {
+    flex-basis: 44px;
+    inline-size: 44px;
+    height: 44px;
+  }
+  .rw-app .log-actions {
+    flex: none;
+    order: 0;
+  }
+  .rw-app .log-dlg .tracelog {
+    flex: 1 1 auto;
+    height: auto;
+    overflow-x: hidden;
+  }
+  /* Each line wraps: time, level, and caller on top, the whole message below,
+     rather than one line scrolling far past the screen's edge. The list
+     measures these rows (log-dialog.tsx). */
+  .rw-app .log-dlg .tracelog-virtual-window {
+    width: auto;
+  }
+  .rw-app .log-dlg .tracelog .ln {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 2px var(--sp-s);
+    align-items: baseline;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding-block: 6px;
+    white-space: normal;
+  }
+  .rw-app .log-dlg .tracelog .caller {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rw-app .log-dlg .tracelog .msg {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
+  .rw-app .ck {
+    gap: var(--sp-2xs) var(--sp-s);
+    padding-inline: 6px;
+  }
+  .rw-app .ck .ck-k {
+    font-size: 0.72rem;
+  }
+  .rw-app .ck .ck-v {
+    line-height: 1.35;
+  }
+  .rw-app .ck-group-head {
+    padding-block: 2px;
+    margin-block-end: 2px;
+  }
+  /* Keep editable and read-only check columns aligned. */
+  .rw-app .patch-checks-body .verification-row {
+    --vrow-pad-y: 1px;
+    gap: var(--sp-2xs) var(--sp-s);
+    min-height: 24px;
+    padding-block: var(--vrow-pad-y);
+    padding-inline: 6px;
+  }
+  .rw-app .patch-checks-body .verification-row .ofld-l {
+    font-size: 0.72rem;
+  }
+  .rw-app .ck-remove {
+    width: 20px;
+    height: 20px;
+  }
+}
+/* At every width, the apply output groups flatten into one bordered box of
+   wrapping cells. Each label sits inside its cell, and 1px gaps over the seam
+   colour draw the dividers. */
+.apply-output .optsgrid {
+  flex-flow: row wrap;
+  gap: 1px;
+  overflow: hidden;
+  background: var(--seam);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-s);
+}
+.apply-output .optsgroup {
+  display: contents;
+}
+/* A cell grows by 0.5rem per character of its longest choice, so long lists get a row.
+   It also grows by 0.42rem per label character, so the label is not cut off. */
+:is(.apply-output, .playlist-output) .ofld {
+  --ofld-label-basis: calc(var(--ofld-label-ch, 0) * 0.42rem + 16px);
+  flex: 1 1 max(96px, calc(var(--ofld-ch, 0) * 0.5rem + 36px), var(--ofld-label-basis));
+}
+:is(.apply-output, .playlist-output) .ofld-has-info {
+  --ofld-label-basis: calc(var(--ofld-label-ch, 0) * 0.42rem + 44px);
+}
+/* The playlist's fields keep their labels above the selects and wrap in a row. */
+.playlist-output .opts-compression-fields {
+  display: flex;
+  flex-wrap: wrap;
+}
+.playlist-output .opts-compression-fields > .pdesc {
+  flex: 1 0 100%;
+  margin: 0;
+}
+.apply-output .ofld {
+  position: relative;
+  background: var(--plate);
+}
+.apply-output .ofld-l {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 6px;
+  inset-inline-end: 6px;
+  font-size: 0.66rem;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.apply-output .ofld-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.apply-output .ofld-l .info {
+  pointer-events: auto;
+}
+.apply-output .ofld .select,
+.apply-output .ofld .input {
+  height: 44px;
+  padding-block: 17px 0;
+  padding-inline-start: 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.apply-output .post-apply-fields {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 1px;
+}
+/* Wide enough for "Download after patching" or a longer translated label, so a
+   narrow card stacks the pair instead of clipping the label. */
+.post-apply-fields > .ofld {
+  flex-basis: max(156px, var(--ofld-label-basis));
+}
+/* The boot check toggle and its hint fill a cell of their own line, on the
+   plate like every other cell so the hint keeps its contrast. */
+.apply-output .post-apply-fields > .verify-boot-field {
+  flex: 1 1 100%;
+  padding: 6px;
+  background: var(--plate);
+}
+/* The identified title gets its own line under the label so it wraps whole. */
+.apply-output .outname-source {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  padding: 6px;
+  background: var(--plate);
+}
+.apply-output .outname-source-name {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Forced colors */
+@media (forced-colors: active) {
+  .rw-app .meter {
+    border: 1px solid CanvasText;
+  }
+  .rw-app .meter .fill {
+    background: Highlight;
+  }
+  .rw-app .mode[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .rw-app .updates-pulse {
+    border: 1px solid CanvasText;
+  }
+  .rw-app .card.ok,
+  .rw-app .card.warn,
+  .rw-app .card.bad {
+    border-width: 2px;
+  }
+  .rw-app .dropveil {
+    background: Canvas;
+  }
+  /* Redraw background-only controls with system colors. */
+  .rw-app input[type="checkbox"] {
+    border-color: CanvasText;
+  }
+  .rw-app input[type="checkbox"]::after {
+    background: CanvasText;
+    box-shadow: none;
+  }
+  .rw-app input[type="checkbox"]:checked {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .rw-app input[type="checkbox"]:checked::after {
+    background: HighlightText;
+  }
+  .rw-app .pick-row:has(.pick-input:checked) {
+    outline: 3px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .rw-app *,
+  .rw-app *::before,
+  .rw-app *::after,
+  .dlg *,
+  .dlg *::before,
+  .dlg *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  .rw-app .meter.indet .fill {
+    width: 100%;
+    margin-inline-start: 0;
+    opacity: 0.55;
+  }
+  ::view-transition-group(vt-drop-apply),
+  ::view-transition-group(vt-drop-create),
+  ::view-transition-group(vt-drop-trim),
+  ::view-transition-group(vt-drop-tools),
+  ::view-transition-group(vt-input-head-apply),
+  ::view-transition-group(vt-input-head-create),
+  ::view-transition-group(vt-input-head-trim),
+  ::view-transition-group(vt-input-head-tools) {
+    animation-duration: 0.01ms !important;
+  }
+}

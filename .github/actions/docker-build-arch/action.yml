@@ -1,0 +1,188 @@
+name: Build one architecture of a Docker image
+description: >-
+  Build a single-architecture image on a runner of that architecture and, when
+  pushing, publish it by digest so a later job can assemble the multi-arch
+  manifest list. Every image in this repository is built this way - CI's nightly
+  legs and the release fan-out - so the exporter, cache ref, and digest hand-off
+  live here once instead of in three workflows.
+
+  Native runners rather than QEMU: emulating arm64 cost 81 minutes for the CLI
+  image and just over two hours for the webapp's source build, against roughly
+  five and nine minutes on `ubuntu-24.04-arm`.
+
+inputs:
+  image:
+    description: Image name without a registry host, e.g. `rom-weaver-cli`.
+    required: true
+  file:
+    description: Dockerfile path.
+    required: true
+  arch:
+    description: Docker architecture of *this* runner - `amd64` or `arm64`.
+    required: true
+  context:
+    description: Build context.
+    default: "."
+  build-args:
+    description: Newline-separated build args, as `docker/build-push-action` takes them.
+    default: ""
+  labels:
+    description: >-
+      Newline-separated OCI labels. They land in each architecture's image
+      config; the manifest list that joins them carries none, which is what
+      `docker buildx imagetools` produces and what registries display from the
+      resolved image anyway.
+    default: ""
+  push:
+    description: >-
+      Push the single-arch image by digest. A pull request leaves this false: a
+      fork's token cannot write to the registry, and nothing consumes the image.
+    default: "false"
+  export-oci:
+    description: >-
+      Write the single-arch image, with its provenance and SBOM attestations, to this OCI archive
+      path instead of pushing it, and stage its digest for `docker-manifest`. Nothing reaches a
+      registry from this leg; a later job pushes the archive by digest (skopeo copy --all
+      --preserve-digests keeps the digest this reports). Mutually exclusive with `push`.
+    default: ""
+  cache-from:
+    description: >-
+      Import the image's per-arch buildcache ref. The caller logs in to GHCR
+      first; a pull request reads the cache with its read-only token.
+    default: "true"
+  cache-to:
+    description: Export the layer cache to the image's per-arch buildcache ref.
+    default: "false"
+  smoke-kind:
+    description: Runtime smoke check to run after loading the image (`cli` or `webapp`).
+    default: ""
+  registry-owner:
+    description: GHCR namespace, normally `github.repository_owner`.
+    required: true
+
+outputs:
+  digest:
+    description: Digest of the image this leg built. Empty unless `push` was set.
+    value: ${{ steps.build.outputs.digest }}
+  archive-digest:
+    description: Digest of the image index inside the `export-oci` archive. Empty without `export-oci`.
+    value: ${{ steps.oci-digest.outputs.digest }}
+
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+    # `provenance`/`sbom` ride the push: they need an exporter that can carry
+    # attestations, which the discard-only build a pull request runs is not.
+    #
+    # `push-by-digest` uploads the image without claiming a tag, so the two
+    # arch legs cannot race each other for `:nightly`. The manifest list that
+    # does claim the tag is assembled by `docker-manifest` once both have
+    # landed.
+    #
+    # The cache ref is keyed by architecture. One shared ref would have each
+    # leg overwrite the other's layers every run, so neither would ever restore.
+    - name: Build image
+      id: build
+      if: inputs.export-oci == ''
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.file }}
+        build-args: ${{ inputs.build-args }}
+        labels: ${{ inputs.labels }}
+        platforms: linux/${{ inputs.arch }}
+        provenance: ${{ inputs.push == 'true' && 'mode=max' || 'false' }}
+        sbom: ${{ inputs.push }}
+        outputs: >-
+          ${{ inputs.push == 'true'
+          && format('type=image,name=ghcr.io/{0}/{1},push-by-digest=true,name-canonical=true,push=true', inputs.registry-owner, inputs.image)
+          || 'type=cacheonly' }}
+        cache-from: ${{ inputs.cache-from == 'true' && format('type=registry,ref=ghcr.io/{0}/{1}:buildcache-{2}', inputs.registry-owner, inputs.image, inputs.arch) || '' }}
+        cache-to: ${{ inputs.cache-to == 'true' && format('type=registry,ref=ghcr.io/{0}/{1}:buildcache-{2},mode=max', inputs.registry-owner, inputs.image, inputs.arch) || '' }}
+
+    # The same build as above, written to a file instead of a registry, with the attestations a push
+    # would carry. The archive holds one image index (the platform image plus its attestations), whose
+    # digest is the one a registry computes when the archive is pushed unchanged.
+    - name: Build image archive
+      id: archive
+      if: inputs.export-oci != ''
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.file }}
+        build-args: ${{ inputs.build-args }}
+        labels: ${{ inputs.labels }}
+        platforms: linux/${{ inputs.arch }}
+        provenance: mode=max
+        sbom: true
+        outputs: type=oci,dest=${{ inputs.export-oci }}
+        cache-from: ${{ inputs.cache-from == 'true' && format('type=registry,ref=ghcr.io/{0}/{1}:buildcache-{2}', inputs.registry-owner, inputs.image, inputs.arch) || '' }}
+        cache-to: ${{ inputs.cache-to == 'true' && format('type=registry,ref=ghcr.io/{0}/{1}:buildcache-{2},mode=max', inputs.registry-owner, inputs.image, inputs.arch) || '' }}
+
+    - name: Read the archive digest
+      id: oci-digest
+      if: inputs.export-oci != ''
+      shell: bash
+      env:
+        ARCHIVE: ${{ inputs.export-oci }}
+      run: |
+        set -euo pipefail
+        digest=$(tar -xOf "$ARCHIVE" index.json | jq -er 'if (.manifests | length) == 1 then .manifests[0].digest else error("expected one manifest") end')
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+    # The Docker exporter cannot carry attestations. A separate cached export
+    # MUST keep the published digest and its attestations on the image exporter.
+    #
+    # The build above matches the registry cache without pulling its layers, so
+    # this load needs the same cache ref. Without it, the webapp image compiled
+    # static-web-server from source a second time: about 150 s on arm64 and
+    # 340 s on amd64.
+    - name: Load image for runtime smoke
+      if: inputs.smoke-kind != ''
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.file }}
+        build-args: ${{ inputs.build-args }}
+        labels: ${{ inputs.labels }}
+        platforms: linux/${{ inputs.arch }}
+        provenance: false
+        sbom: false
+        load: true
+        tags: rom-weaver-smoke:${{ inputs.image }}-${{ inputs.arch }}
+        cache-from: ${{ inputs.cache-from == 'true' && format('type=registry,ref=ghcr.io/{0}/{1}:buildcache-{2}', inputs.registry-owner, inputs.image, inputs.arch) || '' }}
+
+    - name: Check image runtime
+      if: inputs.smoke-kind != ''
+      shell: bash
+      env:
+        SMOKE_IMAGE: rom-weaver-smoke:${{ inputs.image }}-${{ inputs.arch }}
+        SMOKE_KIND: ${{ inputs.smoke-kind }}
+      run: node scripts/ci/docker-smoke.mjs --image "$SMOKE_IMAGE" --kind "$SMOKE_KIND"
+
+    # An artifact rather than a job output: a matrix leg's outputs collapse to
+    # whichever leg finished last, so the two digests would overwrite each
+    # other. The file name is the digest; its contents are never read.
+    - name: Stage the digest
+      if: inputs.push == 'true' || inputs.export-oci != ''
+      shell: bash
+      env:
+        DIGEST: ${{ steps.build.outputs.digest || steps.oci-digest.outputs.digest }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${{ github.workspace }}/.cache/agents/scratch/docker-sweep/digests"
+        touch "${{ github.workspace }}/.cache/agents/scratch/docker-sweep/digests/${DIGEST#sha256:}"
+
+    - name: Upload the digest
+      if: inputs.push == 'true' || inputs.export-oci != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: docker-digest-${{ inputs.image }}-${{ inputs.arch }}
+        overwrite: true
+        path: ${{ github.workspace }}/.cache/agents/scratch/docker-sweep/digests/*
+        if-no-files-found: error
+        # An archive build is pushed by a later job, which a rerun can start days after the build.
+        retention-days: ${{ inputs.export-oci != '' && 7 || 1 }}

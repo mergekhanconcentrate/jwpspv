@@ -1,0 +1,55 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+/target
+/node_modules/
+/.tmp/
+/.cache/
+/.tmp-disc/
+/rom-weaver-out/
+/rom-weaver/
+.claude/
+**/__pycache__/
+
+# Local code-graph indexes (MCP servers)
+/.codegraph/
+/.tokensave/
+/dist/
+
+# Generated CLI documentation (produced from Clap definitions via `mise run manpages`)
+/docs/man/
+/docs/completions/
+
+# Generated ROM identify data from pinned Libretro and OpenGood revisions
+/crates/rom-weaver-cli/data/identify/.v1.lock
+/crates/rom-weaver-cli/data/identify/v1/*.pack
+/crates/rom-weaver-cli/data/identify/v1/*.pack.br
+/crates/rom-weaver-cli/data/identify/v1/catalog.json
+/crates/rom-weaver-cli/data/identify/v1/index.json
+/crates/rom-weaver-cli/data/identify/v1/checksum-routes.bin
+/crates/rom-weaver-cli/data/identify/v1/checksum-routes.bin.br
+/crates/rom-weaver-cli/data/identify/v1/title-index.json
+/crates/rom-weaver-cli/data/identify/v1/title-index.json.br
+/crates/rom-weaver-cli/data/identify/v1/cheats-*.json
+/crates/rom-weaver-cli/data/identify/v1/cheats-*.json.br
+/crates/rom-weaver-cli/data/identify/v1/libretro-database-LICENSE
+
+# Generated wasm artifacts
+/dist/wasm/
+/packages/rom-weaver-cli-platforms/*/bin/
+/packages/rom-weaver-cli-platforms/*/LICENSE
+/packages/rom-weaver-cli-platforms/*/CLI_NOTICE
+/packages/rom-weaver-cli-platforms/*/third_party/
+
+# Coverage reports
+/dist/coverage/
+/packages/rom-weaver-webapp/src/wasm/rom-weaver-app.wasm
+/packages/rom-weaver-webapp/src/wasm/rom-weaver-app.wasm.br
+/packages/rom-weaver-webapp/src/wasm/rom-weaver-app.wasm.source.sha256
+/packages/rom-weaver-webapp/src/wasm/rom-weaver-app-threaded.wasm
+/packages/rom-weaver-webapp/src/wasm/rom-weaver-app-threaded.wasm.br
+/packages/rom-weaver-webapp/tests/wasm/__screenshots__/
+
+# Prebuilt inputs for container builds; see docs/development/ci.md.
+/prebuilt/
+
+# Disposable agent task resources MUST stay out of mutation sandboxes.
+/.agent/

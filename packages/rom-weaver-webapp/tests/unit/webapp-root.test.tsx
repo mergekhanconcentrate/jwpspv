@@ -1,0 +1,1444 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+// @vitest-environment happy-dom
+import http from "node:http";
+import { CHANNEL_BADGE } from "../../src/webapp/build-channel.ts";
+import { APP_VERSION } from "../../src/webapp/build-version.ts";
+import { WORKFLOW_ENTRY_ROUTES, WORKFLOW_SEO_ROUTES, withChannelBadge } from "../../src/webapp/workflow-seo.mjs";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { preloadCatalog } from "../../src/presentation/localization/index.ts";
+import { createEmptyVitePageUpdateState, getPageUpdateState } from "../../src/webapp/page-update-state.ts";
+import { createServiceWorkerCacheState } from "../../src/webapp/pwa/service-worker-cache-state.ts";
+import { createWebappRootController } from "../../src/webapp/webapp-controller.ts";
+import { createEmptyConfirmationDialogState } from "../../src/webapp/webapp-root-types.ts";
+import type { WebappRootProps } from "../../src/webapp/webapp-root-types.ts";
+import { resolveThreads, selectViewWithTransition, WebappRoot } from "../../src/webapp/webapp-root.tsx";
+import { preloadWorkflowRoute } from "../../src/webapp/workflow-routes.tsx";
+import { emptyIdentifyDeployment } from "./empty-identify-deployment.ts";
+
+vi.mock("../../src/platform/browser/identify-packs.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/platform/browser/identify-packs.ts")>()),
+  loadIdentifyIndexAndCatalog: vi.fn(async () => emptyIdentifyDeployment),
+}));
+
+const appBase = vi.hoisted(() => ({ path: "/" }));
+vi.mock("../../src/webapp/app-base.ts", () => ({
+  get APP_BASE_PATH() {
+    return appBase.path;
+  },
+}));
+
+const mocks = vi.hoisted(() => ({
+  fetchChangelog: vi.fn(),
+  mastheadFails: false,
+  queryOfflineReadyState: vi.fn(async () => null),
+  requestEmulatorStartFromUserAction: vi.fn(),
+  scheduleOfflineWarmup: vi.fn(() => () => undefined),
+}));
+
+vi.mock("../../src/public/react/emulator-audio-context.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/public/react/emulator-audio-context.ts")>()),
+  requestEmulatorStartFromUserAction: mocks.requestEmulatorStartFromUserAction,
+}));
+
+vi.mock("../../src/webapp/pwa/offline-warmup-client.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/webapp/pwa/offline-warmup-client.ts")>();
+  return {
+    ...actual,
+    queryOfflineReadyState: mocks.queryOfflineReadyState,
+    scheduleOfflineWarmup: mocks.scheduleOfflineWarmup,
+  };
+});
+
+// Lets a test fail a part of the page outside the panels, which only the root boundary covers.
+vi.mock("../../src/webapp/components/shell.tsx", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/webapp/components/shell.tsx")>();
+  return {
+    ...actual,
+    Masthead: (props: Parameters<typeof actual.Masthead>[0]) => {
+      if (mocks.mastheadFails) throw new TypeError("Failed to fetch dynamically imported module");
+      return <actual.Masthead {...props} />;
+    },
+  };
+});
+
+// Stub the network-backed changelog so this suite can focus on route and dialog state.
+vi.mock("../../src/webapp/components/changelog-panel.tsx", () => ({ ChangelogPanel: () => null }));
+
+const noop = () => undefined;
+
+type Actions = WebappRootProps["actions"];
+
+const createActions = () => {
+  const calls = new Map<string, ReturnType<typeof vi.fn>>();
+  const actions = new Proxy({} as Record<string, unknown>, {
+    get: (_target, property: string) => {
+      if (property === "onConfirmExternalNavigation") return async () => true;
+      let handler = calls.get(property);
+      if (!handler) {
+        handler = vi.fn();
+        calls.set(property, handler);
+      }
+      return handler;
+    },
+  }) as unknown as Actions;
+  const called = (name: string) => {
+    let handler = calls.get(name);
+    if (!handler) {
+      handler = vi.fn();
+      calls.set(name, handler);
+    }
+    return handler;
+  };
+  return { actions, called };
+};
+
+const baseState = () => {
+  const controller = createWebappRootController({
+    onApplySettings: noop,
+    onCreatorViewRequested: () => true,
+    onFocusField: noop,
+    onLocalizationChange: noop,
+    storage: undefined,
+  });
+  return { ...controller.getState(), startup: { message: "", status: "ready" as const } };
+};
+
+const renderRoot = async ({
+  currentView = "patcher" as WebappRootProps["state"]["currentView"],
+  docsSlug,
+  workflowEntry,
+  notFound = false,
+  serviceWorkerStatus = null as WebappRootProps["serviceWorkerCache"]["serviceWorkerStatus"],
+  settingsDialogOpen = false,
+  detailedViewEnabled = false,
+  language,
+  updateReady = false,
+}: {
+  currentView?: WebappRootProps["state"]["currentView"];
+  docsSlug?: WebappRootProps["docsSlug"];
+  workflowEntry?: WebappRootProps["workflowEntry"];
+  notFound?: boolean;
+  serviceWorkerStatus?: WebappRootProps["serviceWorkerCache"]["serviceWorkerStatus"];
+  settingsDialogOpen?: boolean;
+  detailedViewEnabled?: boolean;
+  language?: string;
+  updateReady?: boolean;
+} = {}) => {
+  if (!notFound) await preloadWorkflowRoute(currentView);
+  const { actions, called } = createActions();
+  const state = baseState();
+  state.settings.detailedViewEnabled = detailedViewEnabled;
+  if (language) state.settings.language = language;
+  const root = (confirmationDialog = createEmptyConfirmationDialogState(), view = currentView) => (
+    <WebappRoot
+      actions={actions}
+      docsSlug={docsSlug}
+      workflowEntry={workflowEntry}
+      confirmationDialog={confirmationDialog}
+      notFound={notFound}
+      pageUpdate={getPageUpdateState({ ...createEmptyVitePageUpdateState(), ready: updateReady })}
+      serviceWorkerCache={{ ...createServiceWorkerCacheState(), serviceWorkerStatus }}
+      state={{ ...state, currentView: view, settingsDialogOpen }}
+      urlSession={null}
+    />
+  );
+  const view = render(root());
+  /** Re-renders as the controller does after `requestConfirmation`. */
+  const rerenderWithConfirmation = (confirmationDialog: WebappRootProps["confirmationDialog"]) =>
+    view.rerender(root(confirmationDialog));
+  /** Re-renders on another view, as the controller does once the visitor navigates. */
+  const rerenderOnView = (nextView: WebappRootProps["state"]["currentView"]) =>
+    view.rerender(root(createEmptyConfirmationDialogState(), nextView));
+  return { ...view, called, rerenderOnView, rerenderWithConfirmation };
+};
+
+const fileDragEvent = (type: string, target: EventTarget = document, files: File[] = []) => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", {
+    value: {
+      dropEffect: "none",
+      files,
+      items: files.map((file) => ({ getAsFile: () => file, kind: "file" })),
+      types: ["Files"],
+    },
+  });
+  Object.defineProperty(event, "target", { value: target });
+  return event;
+};
+
+const changelogResponse = (version: string, summary: string) => ({
+  json: () =>
+    Promise.resolve([
+      {
+        date: "2026-07-29T00:00:00Z",
+        hash: "release",
+        release: {
+          changelogUrl: "https://github.com/rom-weaver/rom-weaver/blob/main/CHANGELOG.md",
+          notes: [{ groups: [{ entries: [{ summary }], title: "Highlights" }], version }],
+          repositoryUrl: "https://github.com/rom-weaver/rom-weaver",
+          truncated: false,
+          version,
+        },
+        subject: "release",
+      },
+    ]),
+  ok: true,
+});
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", mocks.fetchChangelog.mockResolvedValue(changelogResponse(APP_VERSION, "Shiny highlight")));
+});
+
+beforeEach(() => {
+  appBase.path = "/";
+  vi.spyOn(http, "request");
+  window.history.replaceState({}, "", "/");
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  expect(http.request).not.toHaveBeenCalled();
+  for (const [input] of mocks.fetchChangelog.mock.calls) {
+    const url = new URL(String(input));
+    expect(url.origin).toBe(window.location.origin);
+    expect(url.pathname).toMatch(/\/changelog\.json$/u);
+  }
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+/** A nav row by its visible label, from whichever layout the test names. */
+const navRow = (container: HTMLElement, name: string, scope = ".side-nav") =>
+  Array.from(container.querySelectorAll<HTMLElement>(`${scope} .nav-row, ${scope} .guide-nav a`)).find(
+    (row) => (row.querySelector(".nav-row-label")?.firstChild?.textContent ?? row.textContent)?.trim() === name,
+  ) as HTMLElement;
+
+describe("resolveThreads", () => {
+  it("keeps an explicit count and falls back for anything unusable", () => {
+    expect(resolveThreads(6)).toBe(6);
+    expect(resolveThreads("6")).toBe(6);
+    expect(resolveThreads("auto")).toBeGreaterThanOrEqual(1);
+    expect(resolveThreads(0)).toBeGreaterThanOrEqual(1);
+    expect(resolveThreads(undefined)).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("selectViewWithTransition", () => {
+  it("runs the selection", () => {
+    const select = vi.fn();
+    selectViewWithTransition(select);
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the workbench shell", () => {
+  it.each(["patcher", "home", "docs"] as const)("shows one shared legal footer on %s", async (currentView) => {
+    const { container } = await renderRoot({ currentView });
+    const footers = container.querySelectorAll("footer.page-footer");
+    expect(footers).toHaveLength(1);
+    expect(footers[0]?.textContent).toBe("On-device. Offline support. No telemetry.AboutPrivacy");
+    expect(footers[0]?.querySelector('a[href="/docs/about"]')?.textContent).toBe("About");
+    expect(footers[0]?.querySelector('a[href="/docs/privacy"]')?.textContent).toBe("Privacy");
+    expect(footers[0]?.querySelector(".page-footer-links")?.className).toBe("page-footer-links");
+    expect(footers[0]?.querySelectorAll(".page-footer-link")).toHaveLength(2);
+    expect(container.querySelector("main footer.page-footer")).toBeNull();
+    expect(container.querySelector(".hero-privacy")).toBeNull();
+  });
+
+  it("mounts the requested workflow panel and names the page for it", async () => {
+    const { container } = await renderRoot();
+
+    expect(container.querySelector("#panel-patcher")).not.toBeNull();
+    expect(container.querySelector("#panel-patcher")?.hasAttribute("hidden")).toBe(false);
+    expect(container.querySelector("#panel-creator")).toBeNull();
+    expect(document.title).toContain("rom-weaver");
+    expect(document.documentElement.dataset.alphaToolsEnabled).toBeDefined();
+  });
+
+  it.each(["de", "es", "en"])("marks the document language as %s once the locale is active", async (language) => {
+    document.documentElement.lang = "en";
+    await renderRoot({ language });
+
+    expect(document.documentElement.lang).toBe(language);
+  });
+
+  it("names the Save Editor row and page title in full, not Saves", async () => {
+    const { container } = await renderRoot({ currentView: "save-editor" });
+
+    expect(navRow(container, "Save Editor")).toBeTruthy();
+    expect(navRow(container, "Saves")).toBeUndefined();
+    expect(document.title).toContain("Save Editor");
+  });
+
+  it("renders the not-found workbench with links out and no workflow panels", async () => {
+    const { container } = await renderRoot({ notFound: true });
+
+    expect(container.querySelector(".not-found-page")).not.toBeNull();
+    expect(container.querySelector("footer.page-footer")).not.toBeNull();
+    expect(container.querySelector(".not-found-home")?.getAttribute("href")).toBe("/apply-rom-patches");
+    expect(container.querySelector("#panel-patcher")).toBeNull();
+    expect(container.querySelector(".workbench")?.className).toContain("is-not-found");
+  });
+
+  it("links the workflow tabs from a guide page by root-relative path", async () => {
+    const { container } = await renderRoot({ currentView: "docs" });
+
+    // A bare slug would resolve under /docs/<guide> and 404.
+    for (const href of ["/apply-rom-patches", "/create-rom-patch", "/identify-rom", "/rom-emulator"]) {
+      expect(container.querySelector(`a[href="${href}"]`), href).not.toBeNull();
+    }
+    expect(container.querySelector('a[href="apply-rom-patches"]')).toBeNull();
+  });
+
+  it("renders the not-found page in the browser locale", async () => {
+    const languages = vi.spyOn(window.navigator, "languages", "get").mockReturnValue(["de"]);
+    await preloadCatalog("de");
+    try {
+      const { container } = await renderRoot({ notFound: true });
+
+      expect(container.querySelector("#not-found-title")?.getAttribute("aria-label")).toBe("404: Seite nicht gefunden");
+      expect(container.querySelector(".not-found-docs")?.textContent).toBe("Dokumentation durchsuchen");
+    } finally {
+      languages.mockRestore();
+    }
+  });
+
+  it("renders the not-found page in the saved language instead of the browser locale", async () => {
+    vi.spyOn(window.navigator, "languages", "get").mockReturnValue(["en"]);
+    await preloadCatalog("de");
+    const { container } = await renderRoot({ notFound: true, language: "de" });
+
+    expect(container.querySelector("#not-found-title")?.getAttribute("aria-label")).toBe("404: Seite nicht gefunden");
+    expect(container.querySelector(".not-found-label")?.textContent).toBe("Diese Seite gibt es hier nicht.");
+    expect(container.querySelector(".not-found-copy")?.textContent).toBe(
+      "Prüfe die Adresse oder wähle, wohin du als Nächstes möchtest.",
+    );
+    expect(container.querySelector(".not-found-docs")?.textContent).toBe("Dokumentation durchsuchen");
+  });
+
+  // A bare relative href depends on the document URL or <base>, so only a rooted path counts as inside.
+  const outsideBase = (container: HTMLElement, base: string) =>
+    [...container.querySelectorAll<HTMLAnchorElement>("a[href]")]
+      .map((link) => link.getAttribute("href") ?? "")
+      .filter((href) => !href.startsWith("#"))
+      .filter((href) => {
+        if (/^[a-z][a-z0-9+.-]*:/iu.test(href)) {
+          const url = new URL(href);
+          return url.origin === window.location.origin && !url.pathname.startsWith(base);
+        }
+        return !href.startsWith(base);
+      });
+
+  it.each([
+    "patcher",
+    "weave",
+    "creator",
+    "checksum",
+    "compress",
+    "convert",
+    "extract",
+    "identify",
+    "trim",
+    "ppf-undo",
+    "save-editor",
+    "test",
+    "home",
+    "docs",
+    "whats-new",
+  ] as const)("keeps every same-origin link of the %s view inside a sub-path base", async (currentView) => {
+    appBase.path = "/rom-weaver/";
+    window.history.replaceState({}, "", "/rom-weaver/");
+    const { container } = await renderRoot({ currentView });
+
+    expect(container.querySelectorAll("a[href]").length).toBeGreaterThan(5);
+    expect(outsideBase(container, "/rom-weaver/")).toEqual([]);
+  });
+
+  // The prerender is written for the origin root: a bare href would resolve against whichever document URL
+  // serves it, so every anchor MUST be rooted, a fragment, or carry a scheme.
+  it.each([
+    ...(
+      [
+        "patcher",
+        "weave",
+        "creator",
+        "checksum",
+        "compress",
+        "convert",
+        "extract",
+        "identify",
+        "trim",
+        "ppf-undo",
+        "save-editor",
+        "test",
+        "home",
+        "whats-new",
+        "docs",
+      ] as const
+    ).map((view) => [view, "docs"] as const),
+    ["docs", "docs/faq"],
+    ["docs", "docs/apply-rom-patches"],
+    ["docs", "docs/use-cheats"],
+  ] as const)("prerenders %s (%s) with rooted links only", async (currentView, docsSlug) => {
+    await preloadWorkflowRoute(currentView);
+    const { actions } = createActions();
+    const html = renderToString(
+      <WebappRoot
+        actions={actions}
+        confirmationDialog={createEmptyConfirmationDialogState()}
+        docsSlug={docsSlug}
+        pageUpdate={getPageUpdateState(createEmptyVitePageUpdateState())}
+        serviceWorkerCache={createServiceWorkerCacheState()}
+        state={{ ...baseState(), currentView }}
+        urlSession={null}
+      />,
+    );
+    const hrefs = [...html.matchAll(/<a\b[^>]*?\shref="([^"]*)"/gu)].map((match) => match[1] ?? "");
+    expect(hrefs.length).toBeGreaterThan(5);
+    expect(hrefs.filter((href) => !/^(?:\/(?!\/)|#|[a-z][a-z0-9+.-]*:)/iu.test(href))).toEqual([]);
+  });
+
+  it("prerenders the not-found view with rooted links only", () => {
+    const { actions } = createActions();
+    const html = renderToString(
+      <WebappRoot
+        actions={actions}
+        confirmationDialog={createEmptyConfirmationDialogState()}
+        notFound
+        pageUpdate={getPageUpdateState(createEmptyVitePageUpdateState())}
+        serviceWorkerCache={createServiceWorkerCacheState()}
+        state={baseState()}
+        urlSession={null}
+      />,
+    );
+    const hrefs = [...html.matchAll(/<a\b[^>]*?\shref="([^"]*)"/gu)].map((match) => match[1] ?? "");
+    expect(hrefs.length).toBeGreaterThan(5);
+    expect(hrefs.filter((href) => !/^(?:\/(?!\/)|#|[a-z][a-z0-9+.-]*:)/iu.test(href))).toEqual([]);
+  });
+
+  it("keeps every same-origin link of the not-found view inside a sub-path base", async () => {
+    appBase.path = "/rom-weaver/";
+    window.history.replaceState({}, "", "/rom-weaver/no-such-route");
+    const { container } = await renderRoot({ notFound: true });
+
+    expect(container.querySelectorAll("a[href]").length).toBeGreaterThan(5);
+    expect(outsideBase(container, "/rom-weaver/")).toEqual([]);
+  });
+
+  it("keeps not-found links and tab loads inside a subdirectory deployment", async () => {
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
+    appBase.path = "/rom-weaver/";
+    window.history.replaceState({}, "", "/rom-weaver/no-such-route");
+    const { container } = await renderRoot({ notFound: true });
+
+    expect(container.querySelector(".not-found-home")?.getAttribute("href")).toBe("/rom-weaver/apply-rom-patches");
+    expect(container.querySelector(".not-found-docs")?.getAttribute("href")).toBe("/rom-weaver/docs");
+    const tabHrefs = [...container.querySelectorAll(".side-nav a[href^='/']")].map((link) => link.getAttribute("href"));
+    expect(tabHrefs).toContain("/rom-weaver/docs");
+    expect(tabHrefs.filter((href) => !href?.startsWith("/rom-weaver/"))).toEqual([]);
+
+    fireEvent.click(container.querySelector('.dock-tab[data-mode="creator"]') as HTMLAnchorElement);
+    expect(assign).toHaveBeenCalledWith("/rom-weaver/create-rom-patch");
+    fireEvent.click(navRow(container, "Docs"));
+    expect(assign).toHaveBeenCalledWith("/rom-weaver/docs");
+  });
+
+  it("renders the not-found page in the browser locale", async () => {
+    const languages = vi.spyOn(window.navigator, "languages", "get").mockReturnValue(["de"]);
+    await preloadCatalog("de");
+    try {
+      const { container } = await renderRoot({ notFound: true });
+
+      expect(container.querySelector("#not-found-title")?.getAttribute("aria-label")).toBe("404: Seite nicht gefunden");
+      expect(container.querySelector(".not-found-docs")?.textContent).toBe("Dokumentation durchsuchen");
+    } finally {
+      languages.mockRestore();
+    }
+  });
+
+  it("routes a not-found tab click to a full page load", async () => {
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
+    const { container } = await renderRoot({ notFound: true });
+
+    fireEvent.click(container.querySelector('.dock-tab[data-mode="creator"]') as HTMLAnchorElement);
+
+    expect(assign).toHaveBeenCalledWith("/create-rom-patch");
+  });
+
+  it("keeps the not-found Docs link on the site root instead of a protocol-relative URL", async () => {
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
+    const { container } = await renderRoot({ notFound: true });
+
+    const hrefs = [...container.querySelectorAll("a[href]")].map((link) => link.getAttribute("href"));
+    expect(hrefs.filter((href) => href?.startsWith("//"))).toEqual([]);
+    expect(hrefs).toContain("/docs");
+
+    fireEvent.click(navRow(container, "Docs"));
+
+    expect(assign).toHaveBeenCalledWith("/docs");
+  });
+});
+
+describe("tab selection", () => {
+  it("asks the host to change view", async () => {
+    const { called, container } = await renderRoot();
+
+    fireEvent.click(container.querySelector('.dock-tab[data-mode="creator"]') as HTMLAnchorElement);
+
+    expect(called("onSelectView")).toHaveBeenCalledWith("creator");
+  });
+
+  it("starts the emulator audio context from the Test tab's own click", async () => {
+    const { container } = await renderRoot();
+
+    fireEvent.click(container.querySelector('.dock-tab[data-mode="test"]') as HTMLAnchorElement);
+
+    expect(mocks.requestEmulatorStartFromUserAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the lazy Docs route before switching to it", async () => {
+    const { called, container } = await renderRoot();
+
+    // Docs MUST stay outside the dock's three workflow slots.
+    expect(container.querySelector('.dock-tab[data-mode="docs"]')).toBeNull();
+    expect(container.querySelector(".guide-nav")).toBeNull();
+    const docs = navRow(container, "Docs");
+    expect(docs.closest(".nav-group")?.querySelector(".nav-group-label")?.textContent).toBe("Project");
+    fireEvent.click(docs);
+    expect(called("onSelectView")).not.toHaveBeenCalled();
+    expect(container.querySelector('.side-nav #tab-patcher[aria-current="page"]')).not.toBeNull();
+    expect(container.querySelector(".guide-nav")).toBeNull();
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("docs"));
+  });
+});
+
+describe("the unified dialog", () => {
+  const openFromMore = (container: HTMLElement, name: string) => {
+    fireEvent.click(navRow(container, name));
+  };
+
+  it("opens on Offline app from the top bar", async () => {
+    const { container } = await renderRoot();
+
+    fireEvent.click(container.querySelector(".desktop-runtime .sub-status") as HTMLButtonElement);
+
+    await waitFor(() => expect(container.querySelector("dialog.log-dlg")).not.toBeNull());
+    expect(container.querySelector('[data-logtab="offline"]')?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("opens on Offline app while an update is waiting", async () => {
+    const { container } = await renderRoot({ updateReady: true });
+
+    fireEvent.click(container.querySelector(".desktop-runtime .sub-status") as HTMLButtonElement);
+
+    await waitFor(() => expect(container.querySelector("dialog.log-dlg")).not.toBeNull());
+    expect(container.querySelector('[data-logtab="offline"]')?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("opens on Storage and on Logs", async () => {
+    const { container } = await renderRoot();
+
+    openFromMore(container, "Saves & storage");
+    await waitFor(() =>
+      expect(container.querySelector('[data-logtab="storage"]')?.getAttribute("aria-selected")).toBe("true"),
+    );
+
+    openFromMore(container, "Logs");
+    await waitFor(() =>
+      expect(container.querySelector('[data-logtab="logs"]')?.getAttribute("aria-selected")).toBe("true"),
+    );
+  });
+
+  it.each([false, true])("labels the active view when detailed is %s", async (detailedViewEnabled) => {
+    const { called, container } = await renderRoot({ detailedViewEnabled });
+
+    const toggle = container.querySelector(".workflow-panel-head .panel-view-toggle input") as HTMLInputElement;
+    expect(toggle.closest("label")?.textContent).toBe(detailedViewEnabled ? "Detailed" : "Simple");
+    expect(toggle.getAttribute("role")).toBe("switch");
+    expect(toggle.checked).toBe(detailedViewEnabled);
+    expect(toggle.getAttribute("aria-checked")).toBe(String(detailedViewEnabled));
+    expect(toggle.getAttribute("aria-label")).toBe("Simple / Detailed");
+    fireEvent.click(toggle);
+
+    expect(called("onDetailedViewEnabledChange")).toHaveBeenCalledWith(!detailedViewEnabled);
+    expect(called("onOpenSettings")).not.toHaveBeenCalled();
+  });
+
+  it.each(["patcher", "creator", "trim"] as const)(
+    "shows the thread setting beside the view toggle on %s",
+    async (view) => {
+      const { container } = await renderRoot({ currentView: view });
+      const button = container.querySelector(`#panel-${view} .panel-threads-btn`) as HTMLButtonElement | null;
+      expect(button?.textContent).toMatch(/^\d+ threads?$/);
+      expect(container.querySelector(".masthead-threads")).toBeNull();
+    },
+  );
+
+  it.each(["identify", "test", "ppf-undo", "save-editor"] as const)(
+    "does not show the thread setting on %s",
+    async (view) => {
+      const { container } = await renderRoot({ currentView: view });
+      expect(container.querySelector(`#panel-${view} .panel-threads-btn`)).toBeNull();
+    },
+  );
+
+  it("resets the workflow from the panel head", async () => {
+    const { called, container } = await renderRoot();
+
+    fireEvent.click(container.querySelector(".workflow-panel-head .reset-btn") as HTMLButtonElement);
+
+    expect(called("onReset")).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the full-page load notice", () => {
+  afterEach(() => {
+    mocks.mastheadFails = false;
+  });
+
+  it("still shows the reload confirmation the full-page notice asks for", async () => {
+    // React reports the caught error to the console; the assertion is on what stays rendered.
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.mastheadFails = true;
+    const { called, container, rerenderWithConfirmation } = await renderRoot({ updateReady: true });
+
+    await waitFor(() => expect(container.querySelector("main.workbench.is-not-found [role=alert]")).not.toBeNull());
+    fireEvent.click(within(container).getByRole("button", { name: "Reload" }));
+    expect(called("onReloadUpdate")).toHaveBeenCalledTimes(1);
+    // With staged work, applying the update asks first (webapp.ts `confirmReloadUpdate`).
+    rerenderWithConfirmation({
+      ...createEmptyConfirmationDialogState(),
+      cancelLabel: "Stay here",
+      confirmLabel: "Reload now",
+      message: "Staged files will be lost.",
+      open: true,
+      title: "Reload and lose changes?",
+    });
+
+    // The dialog may portal out of the root container.
+    expect(within(document.body).getByRole("button", { name: "Reload now" })).toBeTruthy();
+    expect(document.body.textContent).toContain("Reload and lose changes?");
+  });
+});
+
+describe("the update banner", () => {
+  const LAST_SEEN_KEY = "rom-weaver-last-seen-version";
+  const readyBanner = (container: HTMLElement) =>
+    container.querySelector(".reveal.is-open .update-banner.update-ready");
+  // Lets the lazy banner and its changelog fetch settle before asserting it stayed shut.
+  const settleBanner = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+  const INCOMING = `${Number.parseInt(APP_VERSION, 10) + 1}.0.0`;
+  const RELOADING_INTO_KEY = "rom-weaver-reloading-into-version";
+  const reloadIntoWaitingDeploy = async () => {
+    mocks.fetchChangelog.mockResolvedValue(changelogResponse(INCOMING, "Incoming"));
+    const { called, container } = await renderRoot({ updateReady: true });
+    await waitFor(() => expect(readyBanner(container)?.textContent).toContain(`v${INCOMING} is ready`));
+    fireEvent.click(within(container).getByRole("button", { name: "Reload" }));
+    expect(called("onReloadUpdate")).toHaveBeenCalledTimes(1);
+  };
+
+  describe("with a deploy waiting", () => {
+    it("remembers a dismissal for this build", async () => {
+      const { container } = await renderRoot({ updateReady: true });
+      await waitFor(() => expect(readyBanner(container)).not.toBeNull());
+
+      fireEvent.click(readyBanner(container)?.querySelector(".banner-x") as HTMLButtonElement);
+
+      expect(readyBanner(container)).toBeNull();
+      expect(window.localStorage.getItem("rom-weaver-update-dismissed-build")).toBeTruthy();
+    });
+
+    it("stays dismissed on the next mount of the same build", async () => {
+      const first = await renderRoot({ updateReady: true });
+      await waitFor(() => expect(readyBanner(first.container)).not.toBeNull());
+      fireEvent.click(readyBanner(first.container)?.querySelector(".banner-x") as HTMLButtonElement);
+      cleanup();
+
+      const second = await renderRoot({ updateReady: true });
+      await settleBanner();
+
+      expect(readyBanner(second.container)).toBeNull();
+    });
+
+    it("records the incoming release when reloading, so the next load needs no second announcement", async () => {
+      await reloadIntoWaitingDeploy();
+
+      expect(window.localStorage.getItem(RELOADING_INTO_KEY)).toBe(INCOMING);
+    });
+
+    it("sends See what's new to the whats-new route", async () => {
+      const { called, container } = await renderRoot({ updateReady: true });
+      await waitFor(() => expect(readyBanner(container)).not.toBeNull());
+
+      fireEvent.click(within(container).getByRole("button", { name: "See what’s new" }));
+
+      await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("whats-new"));
+    });
+  });
+
+  describe("after an update", () => {
+    beforeEach(() => {
+      window.localStorage.setItem(LAST_SEEN_KEY, "0.0.1");
+    });
+
+    it("leaves the unread update to mark the next load when reloading into a waiting deploy", async () => {
+      await reloadIntoWaitingDeploy();
+
+      expect(window.localStorage.getItem(RELOADING_INTO_KEY)).toBeNull();
+    });
+
+    it("keeps a waiting deploy's dismissal from clearing the news", async () => {
+      const { container } = await renderRoot({ updateReady: true });
+      await waitFor(() => expect(readyBanner(container)).not.toBeNull());
+
+      fireEvent.click(readyBanner(container)?.querySelector(".banner-x") as HTMLButtonElement);
+
+      await settleBanner();
+      expect(readyBanner(container)).toBeNull();
+      expect(container.querySelector(".news-dot")).not.toBeNull();
+      expect(window.localStorage.getItem(LAST_SEEN_KEY)).toBe("0.0.1");
+    });
+  });
+});
+
+describe("the news dot", () => {
+  const LAST_SEEN_KEY = "rom-weaver-last-seen-version";
+  // The sidebar and the phone Menu each render the dotted chip and What's new entry.
+  const dotOwners = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll(".news-dot")).map((dot) => dot.parentElement as HTMLElement);
+  const isChip = (element: HTMLElement) => element.matches(".build-tag button");
+  const isDockMenu = (element: HTMLElement) => element.matches(".dock-menu");
+  const isWhatsNewEntry = (element: HTMLElement) =>
+    element.matches(".nav-row") && (element.dataset.nav === "whats-new" || element.id === "tab-whats-new");
+
+  it("marks the version chip, the What's new entry and the phone Menu for a returning visitor on a newer release", async () => {
+    window.localStorage.setItem(LAST_SEEN_KEY, "0.0.1");
+    const { container } = await renderRoot();
+
+    await waitFor(() => expect(container.querySelector(".news-dot")).not.toBeNull());
+
+    const owners = dotOwners(container);
+    expect(owners.length).toBeGreaterThanOrEqual(3);
+    expect(owners.every((owner) => isChip(owner) || isWhatsNewEntry(owner) || isDockMenu(owner))).toBe(true);
+    expect(owners.some(isChip)).toBe(true);
+    expect(owners.some(isWhatsNewEntry)).toBe(true);
+    expect(owners.some(isDockMenu)).toBe(true);
+    expect(container.querySelector(".update-banner")).toBeNull();
+    expect(container.querySelector(".news-dot[aria-hidden='true']")).not.toBeNull();
+  });
+
+  it("says the news in the names of the chip and the entry, not through the dot", async () => {
+    window.localStorage.setItem(LAST_SEEN_KEY, "0.0.1");
+    const { container } = await renderRoot();
+    await waitFor(() => expect(container.querySelector(".news-dot")).not.toBeNull());
+
+    const chip = container.querySelector(".build-tag button") as HTMLElement;
+    const entry = navRow(container, "What’s new");
+
+    expect(chip.getAttribute("aria-label")).toMatch(/, updated since your last visit$/);
+    expect(chip.getAttribute("aria-label")).toContain(chip.textContent ?? "");
+    expect(entry.getAttribute("aria-label")).toBe("What’s new, updated since your last visit");
+    expect(container.querySelectorAll(".news-dot").length).toBe(
+      container.querySelectorAll(".news-dot[aria-hidden]").length,
+    );
+  });
+
+  it("is gone once What's new is open, and the visit is recorded", async () => {
+    window.localStorage.setItem(LAST_SEEN_KEY, "0.0.1");
+    const { container, rerenderOnView } = await renderRoot();
+    await waitFor(() => expect(container.querySelector(".news-dot")).not.toBeNull());
+
+    rerenderOnView("whats-new");
+
+    await waitFor(() => expect(container.querySelector(".news-dot")).toBeNull());
+    expect(window.localStorage.getItem(LAST_SEEN_KEY)).toBe(APP_VERSION);
+    expect(navRow(container, "What’s new").getAttribute("aria-label")).toBeNull();
+
+    rerenderOnView("patcher");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(container.querySelector(".news-dot")).toBeNull();
+  });
+
+  it("shows nothing on a first visit", async () => {
+    const { container } = await renderRoot();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(container.querySelector(".news-dot")).toBeNull();
+    expect(container.querySelector(".update-banner")).toBeNull();
+    expect(navRow(container, "What’s new").getAttribute("aria-label")).toBeNull();
+  });
+});
+
+describe("the What's new route", () => {
+  it("mounts the changelog panel with no panel-head gear", async () => {
+    const { container } = await renderRoot({ currentView: "whats-new" });
+
+    const panel = container.querySelector("#panel-whats-new");
+    expect(panel).not.toBeNull();
+    expect(panel?.hasAttribute("hidden")).toBe(false);
+    expect(panel?.querySelector(".workflow-panel-head")).toBeNull();
+    expect(document.title).toBe(withChannelBadge("What's new | rom-weaver", CHANNEL_BADGE));
+  });
+
+  it("reaches the route from the version chip", async () => {
+    const { called, container } = await renderRoot();
+
+    // A dev/nightly checkout wears the channel badge instead of the plain
+    // version chip; either button opens What's new.
+    fireEvent.click(container.querySelector(".build-tag button") as HTMLButtonElement);
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("whats-new"));
+  });
+
+  it("reaches the route from the nav's Project group", async () => {
+    const { called, container } = await renderRoot();
+
+    fireEvent.click(navRow(container, "What’s new"));
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("whats-new"));
+  });
+});
+
+describe("page-level drag and drop", () => {
+  it.each([
+    { currentView: "docs" as const },
+    { currentView: "whats-new" as const },
+    { currentView: "save-editor" as const },
+    { currentView: "patcher" as const, notFound: true },
+  ])("offers ROM routing from $currentView (notFound=$notFound)", async (options) => {
+    const { called, container } = await renderRoot(options);
+    const drag = fileDragEvent("dragover");
+    act(() => {
+      document.dispatchEvent(drag);
+    });
+    expect(drag.defaultPrevented).toBe(true);
+    expect(container.querySelector("#column")?.className).toContain("rw-page-dragging");
+    expect(container.querySelector(".dropveil-text")?.textContent).toBe("Release to add files");
+
+    const drop = fileDragEvent("drop", document.body, [new File(["rom"], "game.sfc")]);
+    act(() => {
+      document.dispatchEvent(drop);
+    });
+    expect(drop.defaultPrevented).toBe(true);
+    await waitFor(() => expect(within(container).queryByRole("button", { name: /Emulate/ })).toBeTruthy());
+    expect(called("onSelectView")).not.toHaveBeenCalled();
+    fireEvent.click(within(container).getByRole("button", { name: /Apply Patches/ }));
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("patcher"));
+    expect(container.querySelector(".is-not-found")).toBeNull();
+  });
+
+  it("arms the page while a file is dragged over it", async () => {
+    const { container } = await renderRoot();
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("dragover"));
+    });
+
+    expect(container.querySelector("#column")?.className).toContain("rw-page-dragging");
+  });
+
+  it("ignores a drag that carries no files", async () => {
+    const { container } = await renderRoot();
+    const event = new Event("dragover", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { items: [], types: ["text/plain"] } });
+
+    act(() => {
+      document.dispatchEvent(event);
+    });
+
+    expect(container.querySelector("#column")?.className).not.toContain("rw-page-dragging");
+  });
+
+  it("claims a page drop and clears the armed state", async () => {
+    const { container } = await renderRoot();
+    const dropped = fileDragEvent("drop", document.body, [new File(["rom"], "game.sfc")]);
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("dragover"));
+      document.dispatchEvent(dropped);
+    });
+
+    expect(dropped.defaultPrevented).toBe(true);
+    await waitFor(() => expect(container.querySelector("#column")?.className).not.toContain("rw-page-dragging"));
+  });
+
+  it("opens Extract for a CHD dropped on the Extract CHD guide", async () => {
+    const { called } = await renderRoot({ currentView: "docs", docsSlug: "docs/extract-chd" });
+    await preloadWorkflowRoute("extract");
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("drop", document.body, [new File(["disc"], "game.chd")]));
+    });
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("extract"), { timeout: 5000 });
+    expect(document.body.textContent).not.toContain("What do you want to do with this disc?");
+  });
+
+  it("opens Trim for a ROM dropped on the Trim guide", async () => {
+    const { called } = await renderRoot({ currentView: "docs", docsSlug: "docs/trim-roms-browser" });
+    await preloadWorkflowRoute("trim");
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("drop", document.body, [new File(["rom"], "game.nds")]));
+    });
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("trim"), { timeout: 5000 });
+  });
+
+  it("opens Trim for a ROM chosen with the Trim guide picker", async () => {
+    const { called, container } = await renderRoot({ currentView: "docs", docsSlug: "docs/trim-roms-browser" });
+    const input = await waitFor(() => {
+      const found = container.querySelector<HTMLInputElement>(".docs-convert-pick input[type=file]");
+      if (!found) throw new Error("The guide rendered no picker");
+      return found;
+    });
+    await preloadWorkflowRoute("trim");
+
+    fireEvent.change(input, { target: { files: [new File(["rom"], "game.nds")] } });
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("trim"), { timeout: 5000 });
+  });
+
+  it("asks where a CHD dropped on a page without a conversion guide goes", async () => {
+    const { called } = await renderRoot({ currentView: "docs", docsSlug: "docs/faq" });
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("drop", document.body, [new File(["disc"], "game.chd")]));
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain("What do you want to do with this disc?"));
+    expect(called("onSelectView")).not.toHaveBeenCalledWith("extract");
+  });
+
+  it("opens Extract for a CHD chosen with the Extract CHD guide picker", async () => {
+    const { called, container } = await renderRoot({ currentView: "docs", docsSlug: "docs/extract-chd" });
+    const input = await waitFor(() => {
+      const found = container.querySelector<HTMLInputElement>(".docs-convert-pick input[type=file]");
+      if (!found) throw new Error("The guide rendered no picker");
+      return found;
+    });
+
+    await preloadWorkflowRoute("extract");
+
+    fireEvent.change(input, { target: { files: [new File(["disc"], "game.chd")] } });
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("extract"), { timeout: 5000 });
+  });
+
+  it("leaves a drop inside a workflow drop zone to that zone", async () => {
+    const { container } = await renderRoot();
+    const zone = container.querySelector(".rw-app .drop");
+    if (!zone) throw new Error("The apply workflow rendered no drop zone");
+    const dropped = fileDragEvent("drop", zone, [new File(["rom"], "game.sfc")]);
+
+    act(() => {
+      document.dispatchEvent(dropped);
+    });
+
+    expect(dropped.defaultPrevented).toBe(false);
+  });
+
+  it("names the workflow a landing-page drop opens, then lets the veil go", async () => {
+    const { called, container } = await renderRoot({ currentView: "home" });
+    const column = () => container.querySelector("#column")?.className ?? "";
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("drop", document.body, [new File(["patch"], "hack.bps")]));
+    });
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("patcher"));
+    expect(column()).toContain("rw-drop-routing");
+    expect(container.querySelector(".dropveil-text")?.textContent).toBe("Opening Apply Patches");
+    expect(container.querySelector('p[role="status"].sr-only')?.textContent).toBe("Opening Apply Patches");
+    await waitFor(() => expect(column()).not.toContain("rw-drop-routing"), { timeout: 2000 });
+  });
+
+  it("raises the drop veil for a file picked on the landing page", async () => {
+    const { called, container } = await renderRoot({ currentView: "home" });
+    const input = container.querySelector<HTMLInputElement>("#home-file-input");
+    if (!input) throw new Error("The landing page rendered no file input");
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => seen.push(container.querySelector("#column")?.className ?? ""));
+    observer.observe(container.querySelector("#column") as Element, { attributeFilter: ["class"] });
+
+    Object.defineProperty(input, "files", { value: [new File(["patch"], "hack.bps")] });
+    fireEvent.change(input);
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("patcher"));
+    observer.disconnect();
+    expect(seen.some((className) => className.includes("rw-drop-routing"))).toBe(true);
+  });
+
+  it("sends a save dropped alone on the landing page to Test", async () => {
+    const { called } = await renderRoot({ currentView: "home" });
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("drop", document.body, [new File(["save"], "game.sav")]));
+    });
+
+    await waitFor(() => expect(called("onSelectView")).toHaveBeenCalledWith("test"));
+  });
+
+  it("opens Saves & storage for a save backup dropped on the landing page", async () => {
+    const { called, container } = await renderRoot({ currentView: "home" });
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("drop", document.body, [new File(["{}"], "game.rw-emulator-save.json")]));
+    });
+
+    await waitFor(() =>
+      expect(container.querySelector('[data-logtab="storage"]')?.getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(called("onSelectView")).not.toHaveBeenCalled();
+    await waitFor(() => expect(container.querySelector("#column")?.className).not.toContain("rw-drop-routing"));
+  });
+
+  it("opens Saves & storage for a save backup dropped on another workflow", async () => {
+    const { called, container } = await renderRoot({ currentView: "test" });
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("drop", document.body, [new File(["{}"], "game.rw-emulator-save.json")]));
+    });
+
+    await waitFor(() =>
+      expect(container.querySelector('[data-logtab="storage"]')?.getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(called("onSelectView")).not.toHaveBeenCalled();
+  });
+
+  it("lets the veil go without naming a workflow when a landing-page drop needs a choice", async () => {
+    const { called, container } = await renderRoot({ currentView: "home" });
+
+    act(() => {
+      document.dispatchEvent(fileDragEvent("drop", document.body, [new File(["rom"], "game.sfc")]));
+    });
+
+    await waitFor(() => expect(container.querySelector("#column")?.className).not.toContain("rw-drop-routing"));
+    expect(called("onSelectView")).not.toHaveBeenCalled();
+    expect(container.querySelector(".dropveil-text")?.textContent).not.toContain("Opening");
+  });
+});
+
+describe("page metadata per view", () => {
+  it.each(Object.keys(WORKFLOW_ENTRY_ROUTES) as (keyof typeof WORKFLOW_ENTRY_ROUTES)[])(
+    "uses task-specific metadata for %s",
+    async (workflowEntry) => {
+      const canonical = document.createElement("link");
+      canonical.rel = "canonical";
+      const description = document.createElement("meta");
+      description.name = "description";
+      document.head.append(canonical, description);
+      const route = WORKFLOW_ENTRY_ROUTES[workflowEntry];
+      try {
+        await renderRoot({ currentView: route.view, workflowEntry });
+        expect(canonical.href).toBe(`https://rom-weaver.com/${route.slug}`);
+        expect(description.content).toBe(route.description);
+        expect(document.title).toBe(withChannelBadge(route.title, CHANNEL_BADGE));
+      } finally {
+        canonical.remove();
+        description.remove();
+      }
+    },
+  );
+
+  it("gives every indexed tool page an introduction of its own", async () => {
+    const pages: {
+      currentView: WebappRootProps["state"]["currentView"];
+      workflowEntry?: keyof typeof WORKFLOW_ENTRY_ROUTES;
+    }[] = [
+      ...(Object.keys(WORKFLOW_SEO_ROUTES) as (keyof typeof WORKFLOW_SEO_ROUTES)[])
+        .filter((view) => view !== "home")
+        .map((view) => ({ currentView: view })),
+      ...(Object.keys(WORKFLOW_ENTRY_ROUTES) as (keyof typeof WORKFLOW_ENTRY_ROUTES)[]).map((workflowEntry) => ({
+        currentView: WORKFLOW_ENTRY_ROUTES[workflowEntry].view,
+        workflowEntry,
+      })),
+    ];
+    const headings = [];
+    for (const page of pages) {
+      const root = await renderRoot(page);
+      const about = await waitFor(() => {
+        const disclosure = root.container.querySelector(
+          `#panel-${page.currentView} .hero-help > details.workflow-about`,
+        );
+        expect(disclosure).not.toBeNull();
+        return disclosure;
+      });
+      expect(about?.querySelector("summary")?.textContent).toBe("How it works");
+      expect(about?.querySelectorAll("p")).toHaveLength(3);
+      headings.push(about?.querySelector("h2")?.textContent);
+      root.unmount();
+    }
+
+    expect(headings.every(Boolean)).toBe(true);
+    expect(new Set(headings).size).toBe(pages.length);
+  });
+
+  it("updates PPF undo metadata after navigating from Apply", async () => {
+    const canonical = document.createElement("link");
+    canonical.rel = "canonical";
+    const description = document.createElement("meta");
+    description.name = "description";
+    document.head.append(canonical, description);
+    try {
+      const root = await renderRoot({ currentView: "patcher" });
+      expect(canonical.href).toBe("https://rom-weaver.com/apply-rom-patches");
+      root.unmount();
+      await renderRoot({ currentView: "ppf-undo" });
+      expect(canonical.href).toBe("https://rom-weaver.com/ppf-undo");
+      expect(description.content).toContain("Undo a PPF3 patch");
+      expect(document.title).toContain("Undo PPF patches online");
+    } finally {
+      canonical.remove();
+      description.remove();
+    }
+  });
+
+  it("titles the Save Editor from its indexed SEO route", async () => {
+    await renderRoot({ currentView: "save-editor" });
+
+    expect(document.title).toBe(withChannelBadge(WORKFLOW_SEO_ROUTES["save-editor"].title, CHANNEL_BADGE));
+  });
+
+  it("titles Trim from its indexed SEO route", async () => {
+    await renderRoot({ currentView: "trim" });
+
+    expect(document.title).toBe(withChannelBadge("Trim ROMs online: NDS, GBA, 3DS & Xbox | rom-weaver", CHANNEL_BADGE));
+  });
+
+  it("uses the marketing title for a view that has one", async () => {
+    await renderRoot({ currentView: "test" });
+
+    expect(document.title).not.toBe("Test | rom-weaver");
+    expect(document.title).toContain("rom-weaver");
+  });
+});
+
+describe("entry animations", () => {
+  it("locks an entry animation once it has played", async () => {
+    const { container } = await renderRoot();
+    const panel = container.querySelector("#panel-patcher") as HTMLElement;
+
+    act(() => {
+      const event = new Event("animationend", { bubbles: true });
+      Object.defineProperty(event, "animationName", { value: "card-in" });
+      panel.dispatchEvent(event);
+    });
+
+    expect(panel.style.animation).toBe("none");
+  });
+
+  it("leaves an animation it does not own alone", async () => {
+    const { container } = await renderRoot();
+    const panel = container.querySelector("#panel-patcher") as HTMLElement;
+
+    act(() => {
+      const event = new Event("animationend", { bubbles: true });
+      Object.defineProperty(event, "animationName", { value: "spin" });
+      panel.dispatchEvent(event);
+    });
+
+    expect(panel.style.animation).toBe("");
+  });
+});
+
+describe("offline warm-up progress", () => {
+  it.each([false, true])("shows offline progress and saves readiness with notFound=%s", async (notFound) => {
+    const { container } = await renderRoot({ notFound, serviceWorkerStatus: "active" });
+    const onProgress = mocks.scheduleOfflineWarmup.mock.calls.at(-1)?.[0]?.onProgress;
+    if (!onProgress) throw new Error("The root scheduled no warm-up");
+
+    act(() => {
+      onProgress({ cachedBytes: 1, ready: true, totalBytes: 1 });
+    });
+
+    await waitFor(() => expect(container.querySelector(".sub-status")?.getAttribute("data-sw")).toBe("active"));
+    expect(window.localStorage.getItem("rom-weaver-offline-ready")).toBe("true");
+  });
+});
+
+describe("the settings draft flow", () => {
+  const openSettings = (container: HTMLElement) => {
+    fireEvent.click(container.querySelector(".topbar-tools .settings-tool") as HTMLButtonElement);
+    return waitFor(() => {
+      const dialog = container.querySelector("dialog.log-dlg");
+      if (!dialog) throw new Error("The settings dialog never opened");
+      return dialog as HTMLDialogElement;
+    });
+  };
+
+  it("re-stages the draft when the dialog's own Settings tab is chosen", async () => {
+    const { called, container } = await renderRoot({ settingsDialogOpen: true });
+    await openSettings(container);
+    const before = called("onOpenSettings").mock.calls.length;
+
+    fireEvent.click(container.querySelector('[data-logtab="logs"]') as HTMLButtonElement);
+    fireEvent.click(container.querySelector('[data-logtab="settings"]') as HTMLButtonElement);
+
+    expect(called("onOpenSettings").mock.calls.length).toBe(before + 1);
+  });
+
+  it("runs the discard flow instead of closing the dialog outright", async () => {
+    const { called, container } = await renderRoot({ settingsDialogOpen: true });
+    const dialog = await openSettings(container);
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    expect(called("onCloseSettings")).toHaveBeenCalledTimes(1);
+    // The dialog stays up until the controller actually clears the draft.
+    expect(container.querySelector("dialog.log-dlg")).not.toBeNull();
+  });
+
+  it("closes the dialog straight away when no draft is staged", async () => {
+    const { called, container } = await renderRoot();
+    fireEvent.click(container.querySelector(".desktop-runtime .sub-status") as HTMLButtonElement);
+    const dialog = await waitFor(() => container.querySelector("dialog.log-dlg") as HTMLDialogElement);
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    expect(called("onCloseSettings")).not.toHaveBeenCalled();
+    await waitFor(() => expect(container.querySelector("dialog.log-dlg")).toBeNull());
+  });
+
+  it("saves the draft from the dialog's Save control", async () => {
+    const { called, container } = await renderRoot({ settingsDialogOpen: true });
+    await openSettings(container);
+
+    const save = await waitFor(() => {
+      const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+        (entry) => entry.textContent?.trim() === "Save",
+      );
+      if (!button) throw new Error("The settings tab rendered no Save control");
+      return button;
+    });
+    fireEvent.click(save);
+
+    expect(called("onSaveClose")).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies an accent chosen in the dialog at once while other fields stay drafts", async () => {
+    const { called, container } = await renderRoot({ settingsDialogOpen: true });
+    await openSettings(container);
+    const chip = await waitFor(() => {
+      const input = container.querySelector<HTMLInputElement>('.accent-picker input[type="radio"]:not(:checked)');
+      if (!input) throw new Error("The settings tab rendered no accent chip");
+      return input;
+    });
+
+    fireEvent.click(chip);
+
+    expect(called("onAccentChange")).toHaveBeenCalledWith(chip.value);
+    expect(called("onDraftChange")).not.toHaveBeenCalled();
+
+    const checkbox = container.querySelector<HTMLInputElement>("#settings-alpha-tools-enabled");
+    if (!checkbox) throw new Error("The settings tab rendered no alpha tools field");
+    fireEvent.click(checkbox);
+
+    expect(called("onDraftChange")).toHaveBeenCalledTimes(1);
+    expect(called("onDraftChange").mock.calls[0]?.[0]).toBe("alphaToolsEnabled");
+    expect(called("onAccentChange")).toHaveBeenCalledTimes(1);
+  });
+
+  it("deep links the page thread count into the Threads setting", async () => {
+    const { called, container } = await renderRoot();
+
+    fireEvent.click(container.querySelector("#panel-patcher .panel-threads-btn") as HTMLButtonElement);
+
+    expect(called("onOpenSettings")).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(container.querySelector('[data-logtab="settings"]')?.getAttribute("aria-selected")).toBe("true"),
+    );
+  });
+});
+
+describe("idle preloading", () => {
+  it("warms the dialogs without the ROM runtime on a guide page", async () => {
+    const idle = vi.fn();
+    vi.stubGlobal("requestIdleCallback", idle);
+
+    await renderRoot({ currentView: "docs" });
+
+    expect(idle).toHaveBeenCalledTimes(1);
+    expect(idle.mock.calls[0]?.[1]).toEqual({ timeout: 2000 });
+    const scheduled = idle.mock.calls[0]?.[0];
+    if (!scheduled) throw new Error("requestIdleCallback must have been scheduled");
+    act(() => {
+      (scheduled as () => void)();
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it("falls back to a timeout when the browser has no idle callback", async () => {
+    vi.stubGlobal("requestIdleCallback", undefined);
+    const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+
+    await renderRoot({ currentView: "docs" });
+
+    expect(setTimeoutSpy.mock.calls.some(([, delay]) => delay === 0)).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("host ingest", () => {
+  it("logs a path it cannot resolve instead of throwing", async () => {
+    const { ingest } = await import("../../src/webapp/host-ingest.ts");
+    await renderRoot();
+
+    expect(() => ingest(["/work/rom-weaver-imports/missing.sfc"])).not.toThrow();
+  });
+});
+
+describe("console history", () => {
+  it("puts each section in history so Back walks through them and then closes", async () => {
+    window.history.replaceState(null, "", "/");
+    const { container } = await renderRoot();
+
+    fireEvent.click(container.querySelector(".desktop-runtime .sub-status") as HTMLButtonElement);
+    await waitFor(() => expect(window.location.hash).toBe("#console-offline"));
+    fireEvent.click(container.querySelector('[data-logtab="logs"]') as HTMLButtonElement);
+    expect(window.location.hash).toBe("#console-logs");
+
+    window.history.back();
+    await waitFor(() =>
+      expect(container.querySelector('[data-logtab="offline"]')?.getAttribute("aria-selected")).toBe("true"),
+    );
+    window.history.back();
+    await waitFor(() => {
+      expect(container.querySelector("dialog.log-dlg")).toBeNull();
+      expect(window.location.hash).toBe("");
+    });
+  });
+
+  it("drops its entries when the console closes from inside", async () => {
+    window.history.replaceState(null, "", "/");
+    const { container } = await renderRoot();
+    const before = window.history.length;
+
+    fireEvent.click(container.querySelector(".desktop-runtime .sub-status") as HTMLButtonElement);
+    fireEvent.click(container.querySelector('[data-logtab="about"]') as HTMLButtonElement);
+    await waitFor(() => expect(window.location.hash).toBe("#console-about"));
+    fireEvent.keyDown(container.querySelector("dialog.log-dlg") as HTMLDialogElement, { key: "Escape" });
+
+    await waitFor(() => expect(window.location.hash).toBe(""));
+    expect(container.querySelector("dialog.log-dlg")).toBeNull();
+    expect(window.history.length).toBe(before + 2);
+  });
+});
+
+describe("the phone dock", () => {
+  it("opens the settings console from Menu, and the console's own dock reads Close", async () => {
+    const { called, container } = await renderRoot();
+
+    fireEvent.click(container.querySelector(".dock-menu") as HTMLButtonElement);
+    fireEvent.click(container.querySelector('#menu-sheet [data-nav="settings"]') as HTMLButtonElement);
+
+    expect(called("onOpenSettings")).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(container.querySelector('[data-logtab="settings"]')?.getAttribute("aria-selected")).toBe("true"),
+    );
+    // The modal makes the page's dock inert, so the console repeats it with Menu reading Close.
+    const consoleDock = container.querySelector(".log-dlg .dock") as HTMLElement;
+    const slots = Array.from(consoleDock.querySelectorAll(".dock-tab")).map((slot) => slot.textContent);
+    expect(slots).toEqual(["Apply", "Create", "Identify", "Emulator", "Close"]);
+    fireEvent.click(consoleDock.querySelector(".dock-menu") as HTMLButtonElement);
+    await waitFor(() => expect(container.querySelector(".log-dlg")).toBeNull());
+  });
+});
+
+describe("development offline status", () => {
+  it("forces every display state and restores the actual status", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    vi.stubEnv("DEV", true);
+    vi.stubEnv("MODE", "development");
+    window.history.replaceState(null, "", "/?offline-layout=title&offline-state=disabled");
+    const { container, called } = await renderRoot({ settingsDialogOpen: true });
+    fireEvent.click(container.querySelector(".topbar-tools .settings-tool") as HTMLButtonElement);
+    fireEvent.click(container.querySelector('[data-logtab="offline"]') as HTMLButtonElement);
+    await waitFor(() => expect(container.querySelector("#dev-offline-state")).not.toBeNull());
+    const select = container.querySelector("#dev-offline-state") as HTMLSelectElement;
+    const actual = container.querySelector(".header-runtime .sub-status")?.getAttribute("data-sw");
+    expect(select.value).toBe("actual");
+    expect(container.querySelector(".header-runtime .sub-status")?.getAttribute("data-sw")).toBe(actual);
+    for (const value of ["active", "ready", "update", "installing", "online", "disabled"]) {
+      fireEvent.change(select, { target: { value } });
+      expect(container.querySelector(".header-runtime .sub-status")?.getAttribute("data-sw")).toBe(value);
+      if (value === "update") {
+        await waitFor(() => expect(container.querySelector(".reveal.is-open .update-ready")).not.toBeNull());
+        fireEvent.click(container.querySelector(".update-banner .banner-x") as HTMLButtonElement);
+        expect(container.querySelector(".reveal.is-open .update-ready")).toBeNull();
+        expect(window.localStorage.getItem("rom-weaver-update-dismissed-build")).toBeNull();
+      } else {
+        expect(container.querySelector(".reveal.is-open .update-ready")).toBeNull();
+      }
+    }
+    fireEvent.change(select, { target: { value: "actual" } });
+    expect(container.querySelector(".header-runtime .sub-status")?.getAttribute("data-sw")).toBe(actual);
+    expect(window.location.search).toBe("?offline-layout=title&offline-state=disabled");
+    expect(called("onOfflineCopyEnabledChange")).not.toHaveBeenCalled();
+    fireEvent.click(container.querySelector('[data-logtab="offline"]') as HTMLButtonElement);
+    fireEvent.click(navRow(container, "What’s new"));
+    expect(called("onSelectView")).toHaveBeenCalledWith("whats-new");
+  });
+
+  it("hides overrides and ignores their URL parameters in production", async () => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("MODE", "production");
+    window.history.replaceState(null, "", "/?offline-layout=strip&offline-state=disabled");
+    const { container } = await renderRoot({ settingsDialogOpen: true, updateReady: true });
+    fireEvent.click(container.querySelector(".topbar-tools .settings-tool") as HTMLButtonElement);
+    await waitFor(() => expect(container.querySelector(".settings-panel")).not.toBeNull());
+    expect(container.querySelector("#dev-offline-state")).toBeNull();
+    expect(container.querySelector(".header-runtime .sub-status")?.getAttribute("data-sw")).toBe("update");
+  });
+});
+
+it("keeps a safety confirmation open when agent approval finishes", () => {
+  const { actions, called } = createActions();
+  const onCancel = vi.fn();
+  const onConfirm = vi.fn();
+  const confirmationDialog = {
+    ...createEmptyConfirmationDialogState(),
+    open: true,
+    title: "Reset page?",
+    message: "Discard staged work?",
+    confirmLabel: "Reset page",
+  };
+  const props = {
+    actions,
+    confirmationDialog,
+    notFound: true,
+    pageUpdate: getPageUpdateState(createEmptyVitePageUpdateState()),
+    serviceWorkerCache: createServiceWorkerCacheState(),
+    state: baseState(),
+  };
+  const approval = {
+    ...createEmptyConfirmationDialogState(),
+    open: true,
+    title: "Approve agent action?",
+    confirmLabel: "Approve action",
+  };
+  const view = render(<WebappRoot {...props} />);
+  view.rerender(<WebappRoot {...props} agentApprovalDialog={{ state: approval, onCancel, onConfirm }} />);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(called("onCancelConfirmation")).not.toHaveBeenCalled();
+  fireEvent.click(view.getByText("Approve action"));
+  expect(onConfirm).toHaveBeenCalledOnce();
+  expect(called("onCancelConfirmation")).not.toHaveBeenCalled();
+  expect(called("onConfirmConfirmation")).not.toHaveBeenCalled();
+  view.rerender(
+    <WebappRoot {...props} agentApprovalDialog={{ state: { ...approval, open: false }, onCancel, onConfirm }} />,
+  );
+  fireEvent.click(view.getByText("Reset page"));
+  expect(called("onConfirmConfirmation")).toHaveBeenCalledOnce();
+});

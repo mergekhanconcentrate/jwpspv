@@ -1,0 +1,948 @@
+// 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+use std::ops::Range;
+
+use aes::Aes128;
+use aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
+use sha1::{Digest, Sha1};
+use tracing::{debug, trace};
+
+use super::ps2_container::{self, Ps2Layout, Ps2Save};
+use crate::{Result, RomWeaverError, ValidationCodeError};
+
+mod dreamcast;
+use dreamcast::DreamcastFile;
+
+// SharkPortSave (.sps) and GameShark SP snapshot (.gsv) layouts follow VBA-M's
+// CPUReadGSASnapshot / CPUWriteGSASnapshot / CPUReadGSASPSnapshot:
+// https://github.com/visualboyadvance-m/visualboyadvance-m/blob/master/src/core/gba/gba.cpp
+const SHARK_PORT_MAGIC: &[u8] = b"SharkPortSave";
+const SHARK_PORT_INFO_SIZE: usize = 0x1c;
+const GSV_HEADER_SIZE: usize = 0x430;
+const GSV_FOOTER_OFFSET: usize = 0x42c;
+const GSV_FOOTER: &[u8] = b"xV4\x12";
+const GSV_SAVE_SIZE: usize = 128 * 1024;
+
+// DeSmuME appends a footer after the padded raw save: an 0x52-byte notice, six
+// little-endian u32 fields (actual size, padded size, type, address size,
+// memory size, version), and a 16-byte cookie. See BackupDevice::flush in
+// https://github.com/TASEmulators/desmume/blob/master/desmume/src/mc.cpp
+const DESMUME_NOTICE: &[u8] =
+    b"|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:";
+const DESMUME_COOKIE: &[u8] = b"|-DESMUME SAVE-|";
+const DESMUME_FOOTER_SIZE: usize = DESMUME_NOTICE.len() + 6 * 4 + DESMUME_COOKIE.len();
+
+// DexDrive (.gme) and Connectix VGS (.mem/.vgs) PlayStation memory card images
+// put a fixed header before the raw 128 KiB card. Sizes follow the memory card
+// tooling in https://github.com/ShendoXT/memcardrex (MemoryCard.cs).
+const DEXDRIVE_MAGIC: &[u8] = b"123-456-STD";
+const DEXDRIVE_HEADER_SIZE: usize = 0xF40;
+const VGS_MAGIC: &[u8] = b"VgsM";
+const VGS_HEADER_SIZE: usize = 0x40;
+const MEMORY_CARD_SIZE: usize = 128 * 1024;
+const MEMORY_CARD_BLOCK_SIZE: usize = 0x2000;
+const MEMORY_CARD_FRAME_SIZE: usize = 0x80;
+
+// PS3 `.psv` and PSP `.vmp` PlayStation exports carry a salted HMAC-SHA1
+// signature. The key derivation and the signed ranges follow
+// `generateHash`, `psv_verify`, and `vmp_resign` in bucanero/apollo-ps3
+// (source/psv_resign.c, commit 4d0bb83d2011048a23f652259d241bf6c3395d60,
+// GPL-3.0, see LICENSE-APOLLO-PS3), which credits ps3-psvresigner by
+// @dots_tb with help from the CBPS.
+// Game Tools Collection only reads these files and never re-signs them.
+const PSV_MAGIC: &[u8] = b"\0VSP";
+const PSV_HEADER_SIZE: usize = 0x84;
+const PSV_SEED_OFFSET: usize = 0x08;
+const PSV_SIGNATURE_OFFSET: usize = 0x1c;
+const PSV_SAVE_SIZE_OFFSET: usize = 0x40;
+const PSV_SAVE_TYPE_OFFSET: usize = 0x3c;
+const PSV_SAVE_TYPE_PS1: u32 = 1;
+const PSV_PRODUCT_OFFSET: usize = 0x64;
+const PSV_PRODUCT_SIZE: usize = 0x14;
+const VMP_MAGIC: &[u8] = b"\0PMV";
+const VMP_HEADER_SIZE: usize = 0x80;
+const VMP_SEED_OFFSET: usize = 0x0c;
+const VMP_SIGNATURE_OFFSET: usize = 0x20;
+const PS1_SIGNATURE_SIZE: usize = 0x14;
+const PS1_SIGNATURE_KEY: [u8; 16] = [
+    0xAB, 0x5A, 0xBC, 0x9F, 0xC1, 0xF4, 0x9D, 0xE6, 0xA0, 0x51, 0xDB, 0xAE, 0xFA, 0x51, 0x88, 0x59,
+];
+const PS1_SIGNATURE_IV: [u8; 16] = [
+    0xB3, 0x0F, 0xFE, 0xED, 0xB7, 0xDC, 0x5E, 0xB7, 0x13, 0x3D, 0xA6, 0x0D, 0x1B, 0x6B, 0x2C, 0xDC,
+];
+const HMAC_SHA1_BLOCK_SIZE: usize = 64;
+
+/// Raw (unwrapped) save file extensions (lowercase, no dot) the editor accepts.
+/// Wrapper extensions come from [`SaveContainerKind::file_extensions`].
+pub const RAW_SAVE_FILE_EXTENSIONS: &[&str] = &[
+    "sav", "srm", "sra", "eep", "fla", "mpk", "mcr", "mcd", "bkr", "gci", "dat", "bk", "rcdat",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveContainerKind {
+    /// GameShark SP / SharkPort export (`.sps`, `.xps`): length-prefixed
+    /// strings, a 0x1c game-info block, the raw save, and a trailing checksum.
+    SharkPortSave,
+    /// GameShark SP snapshot (`.gsv`): a fixed 0x430 header and 128 KiB of
+    /// raw flash data. It carries no checksum.
+    GameSharkSpSnapshot,
+    /// DeSmuME `.dsv`: the raw save followed by a 122-byte footer.
+    DesmumeFooter,
+    /// DexDrive `.gme`: a 0xF40 header before a raw PlayStation memory card.
+    DexDrive,
+    /// Connectix Virtual Game Station `.mem`/`.vgs`: a 64-byte header before
+    /// a raw PlayStation memory card.
+    VirtualGameStation,
+    /// PS3 `.psv`: a signed 0x84-byte header before one PlayStation save. The
+    /// editor shows it as a 128 KiB card holding that save in block 1.
+    Ps3Psv,
+    /// PSP `.vmp`: a signed 0x80-byte header before a raw PlayStation memory card.
+    PspVmp,
+    /// Dreamcast Visual Memory Unit (VMU) image (`.bin`): the editor sees the one game file in its block chain.
+    DreamcastVmu,
+    /// Dreamcast `.dci`: a 0x20-byte directory entry before one game file stored with each
+    /// 4-byte word reversed.
+    DreamcastDci,
+    /// PlayStation 2 memory card image (`.ps2`, with or without ECC). The editor
+    /// sees the game's one save file.
+    Ps2MemoryCard,
+    /// PlayStation 2 `.psu` export: one save directory. The editor sees the game's save file.
+    Ps2Psu,
+}
+
+impl SaveContainerKind {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::SharkPortSave => "shark_port_save",
+            Self::GameSharkSpSnapshot => "gameshark_sp_snapshot",
+            Self::DesmumeFooter => "desmume_dsv",
+            Self::DexDrive => "dexdrive_gme",
+            Self::VirtualGameStation => "vgs_mem",
+            Self::Ps3Psv => "ps3_psv",
+            Self::PspVmp => "psp_vmp",
+            Self::DreamcastVmu => "dreamcast_vmu",
+            Self::DreamcastDci => "dreamcast_dci",
+            Self::Ps2MemoryCard => "ps2_memory_card",
+            Self::Ps2Psu => "ps2_psu",
+        }
+    }
+
+    /// Every wrapper kind, in picker order.
+    pub const ALL: [Self; 11] = [
+        Self::SharkPortSave,
+        Self::GameSharkSpSnapshot,
+        Self::DesmumeFooter,
+        Self::DexDrive,
+        Self::VirtualGameStation,
+        Self::Ps3Psv,
+        Self::PspVmp,
+        Self::DreamcastVmu,
+        Self::DreamcastDci,
+        Self::Ps2MemoryCard,
+        Self::Ps2Psu,
+    ];
+
+    /// File extensions (lowercase, no dot) that name this wrapper.
+    pub const fn file_extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::SharkPortSave => &["sps", "xps"],
+            Self::GameSharkSpSnapshot => &["gsv"],
+            Self::DesmumeFooter => &["dsv"],
+            Self::DexDrive => &["gme"],
+            Self::VirtualGameStation => &["mem", "vgs"],
+            Self::Ps3Psv => &["psv"],
+            Self::PspVmp => &["vmp"],
+            Self::DreamcastVmu => &["bin"],
+            Self::DreamcastDci => &["dci"],
+            Self::Ps2MemoryCard => &["ps2"],
+            Self::Ps2Psu => &["psu"],
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::SharkPortSave => "GameShark SP save (SharkPortSave)",
+            Self::GameSharkSpSnapshot => "GameShark SP snapshot",
+            Self::DesmumeFooter => "DeSmuME save (.dsv)",
+            Self::DexDrive => "DexDrive memory card (.gme)",
+            Self::VirtualGameStation => "Virtual Game Station memory card (.mem)",
+            Self::Ps3Psv => "PS3 PlayStation save (.psv)",
+            Self::PspVmp => "PSP PlayStation memory card (.vmp)",
+            Self::DreamcastVmu => "Dreamcast VMU image (.bin)",
+            Self::DreamcastDci => "Dreamcast save (.dci)",
+            Self::Ps2MemoryCard => "PlayStation 2 memory card (.ps2)",
+            Self::Ps2Psu => "PlayStation 2 save export (.psu)",
+        }
+    }
+}
+
+/// A recognized wrapper around a raw save. `wrap` splices edited raw bytes
+/// back into a copy of the original file, so every header byte the editor
+/// does not understand survives a round trip unchanged.
+#[derive(Clone, Debug)]
+pub struct SaveContainer {
+    kind: SaveContainerKind,
+    outer: Vec<u8>,
+    inner: Range<usize>,
+    /// SharkPortSave only: the checksum covers this payload range (game info
+    /// plus save data) and is stored as a little-endian u32 at this offset.
+    checksum: Option<(Range<usize>, usize)>,
+    /// `.psv`/`.vmp` only: offsets of the signature seed and the signature.
+    signature: Option<Ps1Signature>,
+    /// Dreamcast only: where the game file lives in `outer`.
+    dreamcast: Option<DreamcastFile>,
+    /// PlayStation 2 containers: the game's save file scattered through `outer`.
+    ps2: Option<Ps2Save>,
+    warnings: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Ps1Signature {
+    seed: usize,
+    hash: usize,
+}
+
+impl SaveContainer {
+    pub fn kind(&self) -> SaveContainerKind {
+        self.kind
+    }
+
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    pub fn inner_bytes(&self) -> Vec<u8> {
+        if let Some(file) = &self.dreamcast {
+            return file.read(&self.outer);
+        }
+        if let Some(ps2) = &self.ps2 {
+            return ps2.read(&self.outer);
+        }
+        let payload = &self.outer[self.inner.clone()];
+        if self.is_psv() {
+            psv_card(
+                payload,
+                &self.outer[PSV_PRODUCT_OFFSET..][..PSV_PRODUCT_SIZE],
+            )
+        } else {
+            payload.to_vec()
+        }
+    }
+
+    /// A `.psv` holds one save; `inner` is its payload and the editor sees a
+    /// card built around it.
+    fn is_psv(&self) -> bool {
+        self.kind == SaveContainerKind::Ps3Psv && self.ps2.is_none()
+    }
+
+    pub fn inner_offset(&self) -> usize {
+        self.inner.start
+    }
+
+    pub fn wrap(&self, inner: &[u8]) -> Result<Vec<u8>> {
+        let expected_size = if self.is_psv() {
+            MEMORY_CARD_SIZE
+        } else {
+            self.inner.len()
+        };
+        if inner.len() != expected_size {
+            return Err(RomWeaverError::ValidationCode(
+                ValidationCodeError::new("save_container_size_changed")
+                    .with_message("the edited save no longer fits its container")
+                    .with_field("expected_size", expected_size)
+                    .with_field("actual_size", inner.len()),
+            ));
+        }
+        if let Some(file) = &self.dreamcast {
+            return file.write(&self.outer, inner).ok_or_else(|| {
+                RomWeaverError::ValidationCode(
+                    ValidationCodeError::new("save_container_size_changed").with_message(
+                        "the edited Dreamcast file header no longer describes its data",
+                    ),
+                )
+            });
+        }
+        let payload = if self.is_psv() {
+            &inner[MEMORY_CARD_BLOCK_SIZE..][..self.inner.len()]
+        } else {
+            inner
+        };
+        let mut outer = self.outer.clone();
+        match &self.ps2 {
+            Some(ps2) => ps2.write(&mut outer, payload),
+            None => outer[self.inner.clone()].copy_from_slice(payload),
+        }
+        if let Some(signature) = self.signature {
+            let hash = ps1_signature(&outer, signature);
+            outer[signature.hash..signature.hash + PS1_SIGNATURE_SIZE].copy_from_slice(&hash);
+            trace!(kind = self.kind.id(), "re-signed PlayStation export");
+        }
+        if let Some((payload, offset)) = &self.checksum {
+            let crc = shark_port_checksum(&outer[payload.clone()]);
+            outer[*offset..*offset + 4].copy_from_slice(&crc.to_le_bytes());
+            trace!(crc, "recomputed SharkPortSave checksum");
+        }
+        Ok(outer)
+    }
+}
+
+/// Detect a save wrapper. Returns the container and the raw save bytes, or
+/// `None` when the file has no recognized wrapper (including a wrapper whose
+/// structure is malformed - the caller then treats the file as a raw save).
+pub fn unwrap_save_container(bytes: &[u8]) -> Option<(SaveContainer, Vec<u8>)> {
+    unwrap_save_container_for(bytes, None)
+}
+
+/// Like [`unwrap_save_container`]. A PlayStation 2 container can hold saves of several games;
+/// `selected_game` picks the save of that catalog game.
+pub fn unwrap_save_container_for(
+    bytes: &[u8],
+    selected_game: Option<&str>,
+) -> Option<(SaveContainer, Vec<u8>)> {
+    let container = parse_shark_port(bytes)
+        .or_else(|| parse_gsv(bytes))
+        .or_else(|| parse_desmume(bytes))
+        .or_else(|| parse_dexdrive(bytes))
+        .or_else(|| parse_vgs(bytes))
+        .or_else(|| parse_psv(bytes))
+        .or_else(|| parse_vmp(bytes))
+        .or_else(|| parse_ps2(bytes, selected_game))
+        .or_else(|| parse_dreamcast(bytes))?;
+    let inner = container.inner_bytes();
+    debug!(
+        kind = container.kind.display_name(),
+        outer_size = bytes.len(),
+        save_size = inner.len(),
+        "unwrapped a save container"
+    );
+    Some((container, inner))
+}
+
+fn parse_shark_port(bytes: &[u8]) -> Option<SaveContainer> {
+    let mut cursor = 0usize;
+    let magic_len = read_u32(bytes, &mut cursor)? as usize;
+    if magic_len != SHARK_PORT_MAGIC.len() {
+        return None;
+    }
+    if bytes.get(cursor..cursor + magic_len)? != SHARK_PORT_MAGIC {
+        return None;
+    }
+    cursor += magic_len;
+    // The version field, then the title, date, and notes strings. VBA-M
+    // ignores all four on import; the splice-on-write keeps them verbatim.
+    let _version = read_u32(bytes, &mut cursor)?;
+    for _ in 0..3 {
+        let len = read_u32(bytes, &mut cursor)? as usize;
+        bytes.get(cursor..cursor.checked_add(len)?)?;
+        cursor += len;
+    }
+    let payload_len = read_u32(bytes, &mut cursor)? as usize;
+    if payload_len <= SHARK_PORT_INFO_SIZE {
+        trace!(payload_len, "SharkPortSave payload has no save data");
+        return None;
+    }
+    let payload = cursor..cursor.checked_add(payload_len)?;
+    bytes.get(payload.clone())?;
+    let inner = cursor + SHARK_PORT_INFO_SIZE..payload.end;
+    let mut crc_cursor = payload.end;
+    let stored_crc = read_u32(bytes, &mut crc_cursor)?;
+    let mut warnings = Vec::new();
+    let computed_crc = shark_port_checksum(&bytes[payload.clone()]);
+    if stored_crc != computed_crc {
+        warnings.push(format!(
+            "the GameShark SP save checksum does not match its data \
+             (stored 0x{stored_crc:08x}, computed 0x{computed_crc:08x}); \
+             emulators ignore it"
+        ));
+    }
+    Some(SaveContainer {
+        kind: SaveContainerKind::SharkPortSave,
+        outer: bytes.to_vec(),
+        inner,
+        checksum: Some((payload, crc_cursor - 4)),
+        signature: None,
+        dreamcast: None,
+        ps2: None,
+        warnings,
+    })
+}
+
+/// VBA-M checks only the footer and reads 128 KiB after the header, so bytes
+/// past the save are kept verbatim rather than rejected.
+fn parse_gsv(bytes: &[u8]) -> Option<SaveContainer> {
+    if bytes.len() < GSV_HEADER_SIZE + GSV_SAVE_SIZE {
+        return None;
+    }
+    if bytes.get(GSV_FOOTER_OFFSET..GSV_FOOTER_OFFSET + GSV_FOOTER.len())? != GSV_FOOTER {
+        return None;
+    }
+    Some(SaveContainer {
+        kind: SaveContainerKind::GameSharkSpSnapshot,
+        outer: bytes.to_vec(),
+        inner: GSV_HEADER_SIZE..GSV_HEADER_SIZE + GSV_SAVE_SIZE,
+        checksum: None,
+        signature: None,
+        dreamcast: None,
+        ps2: None,
+        warnings: Vec::new(),
+    })
+}
+
+/// The raw save is everything before the footer, at DeSmuME's padded size.
+/// The footer's own size fields stay untouched because `wrap` never changes
+/// the inner length.
+fn parse_desmume(bytes: &[u8]) -> Option<SaveContainer> {
+    let footer_start = bytes.len().checked_sub(DESMUME_FOOTER_SIZE)?;
+    if footer_start == 0 {
+        return None;
+    }
+    if !bytes.ends_with(DESMUME_COOKIE) || !bytes[footer_start..].starts_with(DESMUME_NOTICE) {
+        return None;
+    }
+    let mut cursor = footer_start + DESMUME_NOTICE.len();
+    let actual_size = read_u32(bytes, &mut cursor)? as usize;
+    let padded_size = read_u32(bytes, &mut cursor)? as usize;
+    let mut warnings = Vec::new();
+    if padded_size != footer_start {
+        warnings.push(format!(
+            "the DeSmuME footer records a {padded_size}-byte save but the file holds \
+             {footer_start} bytes before the footer"
+        ));
+    }
+    trace!(actual_size, padded_size, "parsed DeSmuME .dsv footer");
+    Some(SaveContainer {
+        kind: SaveContainerKind::DesmumeFooter,
+        outer: bytes.to_vec(),
+        inner: 0..footer_start,
+        checksum: None,
+        signature: None,
+        dreamcast: None,
+        ps2: None,
+        warnings,
+    })
+}
+
+fn parse_dexdrive(bytes: &[u8]) -> Option<SaveContainer> {
+    parse_fixed_header(
+        bytes,
+        DEXDRIVE_MAGIC,
+        DEXDRIVE_HEADER_SIZE,
+        SaveContainerKind::DexDrive,
+    )
+}
+
+fn parse_vgs(bytes: &[u8]) -> Option<SaveContainer> {
+    parse_fixed_header(
+        bytes,
+        VGS_MAGIC,
+        VGS_HEADER_SIZE,
+        SaveContainerKind::VirtualGameStation,
+    )
+}
+
+fn parse_fixed_header(
+    bytes: &[u8],
+    magic: &[u8],
+    header_size: usize,
+    kind: SaveContainerKind,
+) -> Option<SaveContainer> {
+    if bytes.len() != header_size + MEMORY_CARD_SIZE || !bytes.starts_with(magic) {
+        return None;
+    }
+    Some(SaveContainer {
+        kind,
+        outer: bytes.to_vec(),
+        inner: header_size..bytes.len(),
+        checksum: None,
+        signature: None,
+        dreamcast: None,
+        ps2: None,
+        warnings: Vec::new(),
+    })
+}
+
+/// A PS3 `.psv` holding one PS1 save. The payload after the header is the
+/// save's 8 KiB blocks. The header holds the size and product code that a
+/// card would keep in its directory.
+fn parse_psv(bytes: &[u8]) -> Option<SaveContainer> {
+    if !bytes.starts_with(PSV_MAGIC) || bytes.len() < PSV_HEADER_SIZE {
+        return None;
+    }
+    let payload_len = bytes.len() - PSV_HEADER_SIZE;
+    let blocks = payload_len / MEMORY_CARD_BLOCK_SIZE;
+    let mut cursor = PSV_SAVE_TYPE_OFFSET;
+    let save_type = read_u32(bytes, &mut cursor)?;
+    let mut size_cursor = PSV_SAVE_SIZE_OFFSET;
+    let declared_size = read_u32(bytes, &mut size_cursor)? as usize;
+    let is_whole_blocks = blocks > 0 && payload_len == blocks * MEMORY_CARD_BLOCK_SIZE;
+    let is_ps1_save = save_type == PSV_SAVE_TYPE_PS1;
+    let fits_one_card = blocks <= 15;
+    let sizes_agree = is_whole_blocks && declared_size == payload_len;
+    let has_save_magic = bytes[PSV_HEADER_SIZE..].starts_with(b"SC");
+    if !(is_ps1_save && fits_one_card && sizes_agree && has_save_magic) {
+        trace!(save_type, payload_len, declared_size, "not a PS1 .psv save");
+        return None;
+    }
+    let signature = Ps1Signature {
+        seed: PSV_SEED_OFFSET,
+        hash: PSV_SIGNATURE_OFFSET,
+    };
+    Some(SaveContainer {
+        kind: SaveContainerKind::Ps3Psv,
+        outer: bytes.to_vec(),
+        inner: PSV_HEADER_SIZE..bytes.len(),
+        checksum: None,
+        signature: Some(signature),
+        dreamcast: None,
+        ps2: None,
+        warnings: signature_warnings(bytes, signature),
+    })
+}
+
+/// A PlayStation 2 memory card, `.psu`, or `.psv` holding the selected game's save file
+/// (or the first catalog game's, with no selection). A `.psv` keeps its stored signature and gets
+/// a warning. The signature uses a PlayStation 2 key this editor does not have.
+fn parse_ps2(bytes: &[u8], selected_game: Option<&str>) -> Option<SaveContainer> {
+    let ps2 = ps2_container::parse(bytes, selected_game)?;
+    let kind = match ps2.layout {
+        Ps2Layout::MemoryCard => SaveContainerKind::Ps2MemoryCard,
+        Ps2Layout::Psu => SaveContainerKind::Ps2Psu,
+        Ps2Layout::Psv => SaveContainerKind::Ps3Psv,
+    };
+    let mut warnings = ps2.warnings.clone();
+    if matches!(ps2.layout, Ps2Layout::Psv) {
+        warnings.push(
+            "the PlayStation 2 .psv export signature is not recomputed; an edited file needs re-signing before a PS3 accepts it"
+                .into(),
+        );
+    }
+    Some(SaveContainer {
+        kind,
+        outer: bytes.to_vec(),
+        inner: ps2.start()..ps2.start() + ps2.len(),
+        checksum: None,
+        signature: None,
+        dreamcast: None,
+        ps2: Some(ps2),
+        warnings,
+    })
+}
+
+fn parse_vmp(bytes: &[u8]) -> Option<SaveContainer> {
+    if bytes.len() != VMP_HEADER_SIZE + MEMORY_CARD_SIZE || !bytes.starts_with(VMP_MAGIC) {
+        return None;
+    }
+    let signature = Ps1Signature {
+        seed: VMP_SEED_OFFSET,
+        hash: VMP_SIGNATURE_OFFSET,
+    };
+    Some(SaveContainer {
+        kind: SaveContainerKind::PspVmp,
+        outer: bytes.to_vec(),
+        inner: VMP_HEADER_SIZE..bytes.len(),
+        checksum: None,
+        signature: Some(signature),
+        dreamcast: None,
+        ps2: None,
+        warnings: signature_warnings(bytes, signature),
+    })
+}
+
+fn parse_dreamcast(bytes: &[u8]) -> Option<SaveContainer> {
+    let file = DreamcastFile::parse(bytes)?;
+    let start = file.first_offset();
+    let kind = if bytes.len() == MEMORY_CARD_SIZE {
+        SaveContainerKind::DreamcastVmu
+    } else {
+        SaveContainerKind::DreamcastDci
+    };
+    Some(SaveContainer {
+        kind,
+        outer: bytes.to_vec(),
+        inner: start..start + file.len(),
+        checksum: None,
+        signature: None,
+        dreamcast: Some(file),
+        ps2: None,
+        warnings: Vec::new(),
+    })
+}
+
+fn signature_warnings(bytes: &[u8], signature: Ps1Signature) -> Vec<String> {
+    let stored = &bytes[signature.hash..signature.hash + PS1_SIGNATURE_SIZE];
+    if stored == ps1_signature(bytes, signature) {
+        return Vec::new();
+    }
+    vec![
+        "the PlayStation export signature does not match its data; the console may reject the \
+         file, and saving re-signs it"
+            .to_string(),
+    ]
+}
+
+/// A 128 KiB card holding the `.psv` payload from block 1. Its directory entry
+/// comes from the header the PS3 would have used. It has no broken sectors,
+/// and every other frame is free.
+fn psv_card(payload: &[u8], product: &[u8]) -> Vec<u8> {
+    let blocks = payload.len() / MEMORY_CARD_BLOCK_SIZE;
+    let mut card = vec![0u8; MEMORY_CARD_SIZE];
+    card[..2].copy_from_slice(b"MC");
+    for frame in 1..16 {
+        let offset = frame * MEMORY_CARD_FRAME_SIZE;
+        let (mode, link) = match frame {
+            1 => (0x51, link_for(blocks, frame)),
+            2..=15 if frame <= blocks => (
+                if frame == blocks { 0x53 } else { 0x52 },
+                link_for(blocks, frame),
+            ),
+            _ => (0xa0, 0xffff),
+        };
+        card[offset] = mode;
+        card[offset + 8..offset + 10].copy_from_slice(&link.to_le_bytes());
+    }
+    card[MEMORY_CARD_FRAME_SIZE + 4..][..4].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    card[MEMORY_CARD_FRAME_SIZE + 0xa..][..PSV_PRODUCT_SIZE].copy_from_slice(product);
+    for frame in 16..36 {
+        let offset = frame * MEMORY_CARD_FRAME_SIZE;
+        card[offset..offset + 4].fill(0xff);
+        card[offset + 8..offset + 10].fill(0xff);
+    }
+    for frame in 0..36 {
+        let offset = frame * MEMORY_CARD_FRAME_SIZE;
+        let xor = card[offset..offset + MEMORY_CARD_FRAME_SIZE - 1]
+            .iter()
+            .fold(0, |xor, value| xor ^ value);
+        card[offset + MEMORY_CARD_FRAME_SIZE - 1] = xor;
+    }
+    card[MEMORY_CARD_BLOCK_SIZE..][..payload.len()].copy_from_slice(payload);
+    card
+}
+
+/// Directory link of block `block` in a `blocks`-block save: the 0-based index
+/// of the next block, or 0xffff after the last one.
+fn link_for(blocks: usize, block: usize) -> u16 {
+    if block == blocks {
+        0xffff
+    } else {
+        block as u16
+    }
+}
+
+/// Signs `bytes` with the signature field zeroed, using HMAC-SHA1.
+/// The key is a salt derived from the 20-byte seed stored in the header.
+fn ps1_signature(bytes: &[u8], signature: Ps1Signature) -> [u8; PS1_SIGNATURE_SIZE] {
+    let seed = &bytes[signature.seed..signature.seed + PS1_SIGNATURE_SIZE];
+    let cipher = Aes128::new(&PS1_SIGNATURE_KEY.into());
+    let mut decrypted = <[u8; 16]>::try_from(&seed[..16])
+        .expect("seed has 16 bytes")
+        .into();
+    cipher.decrypt_block(&mut decrypted);
+    let mut encrypted = <[u8; 16]>::try_from(&seed[..16])
+        .expect("seed has 16 bytes")
+        .into();
+    cipher.encrypt_block(&mut encrypted);
+
+    let mut key = [0u8; HMAC_SHA1_BLOCK_SIZE];
+    for (index, byte) in decrypted.iter().enumerate() {
+        key[index] = byte ^ PS1_SIGNATURE_IV[index];
+    }
+    let mut tail_mask = [0xffu8; 16];
+    tail_mask[..4].copy_from_slice(&seed[16..20]);
+    for (index, byte) in encrypted.iter().enumerate() {
+        key[16 + index] = byte ^ tail_mask[index];
+    }
+    key[PS1_SIGNATURE_SIZE..].fill(0);
+
+    let mut zeroed = bytes.to_vec();
+    zeroed[signature.hash..signature.hash + PS1_SIGNATURE_SIZE].fill(0);
+    hmac_sha1(&key, &zeroed)
+}
+
+fn hmac_sha1(key: &[u8; HMAC_SHA1_BLOCK_SIZE], message: &[u8]) -> [u8; PS1_SIGNATURE_SIZE] {
+    let inner_pad = key.map(|byte| byte ^ 0x36);
+    let outer_pad = key.map(|byte| byte ^ 0x5c);
+    let inner_hash = Sha1::new()
+        .chain_update(inner_pad)
+        .chain_update(message)
+        .finalize();
+    Sha1::new()
+        .chain_update(outer_pad)
+        .chain_update(inner_hash)
+        .finalize()
+        .into()
+}
+
+fn read_u32(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
+    let slice = bytes.get(*cursor..*cursor + 4)?;
+    *cursor += 4;
+    Some(u32::from_le_bytes(slice.try_into().ok()?))
+}
+
+/// VBA-M sums `temp[i] << (crc % 24)` over a `char` buffer. `char` is signed
+/// on the x86 builds that produced these files, so bytes >= 0x80 sign-extend
+/// before the shift to stay byte-identical with them.
+pub fn shark_port_checksum(payload: &[u8]) -> u32 {
+    let mut crc: u32 = 0;
+    for &byte in payload {
+        let value = byte as i8 as i32 as u32;
+        crc = crc.wrapping_add(value.wrapping_shl(crc % 0x18));
+    }
+    crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_extensions_are_lowercase_unique_and_cover_every_kind() {
+        let mut seen: Vec<&str> = RAW_SAVE_FILE_EXTENSIONS.to_vec();
+        for kind in SaveContainerKind::ALL {
+            assert!(!kind.file_extensions().is_empty(), "{}", kind.id());
+            seen.extend(kind.file_extensions());
+        }
+        let mut unique = seen.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), seen.len(), "duplicate extension in {seen:?}");
+        assert!(seen.iter().all(|ext| {
+            ext.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        }));
+    }
+
+    fn desmume_fixture(save: &[u8]) -> Vec<u8> {
+        let mut bytes = save.to_vec();
+        bytes.extend_from_slice(DESMUME_NOTICE);
+        for value in [save.len() as u32, save.len() as u32, 3, 2, 18, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(DESMUME_COOKIE);
+        bytes
+    }
+
+    #[test]
+    fn desmume_footer_is_122_bytes_and_unwraps_to_the_padded_save() {
+        assert_eq!(DESMUME_FOOTER_SIZE, 122);
+        let save = vec![0x5Au8; 512 * 1024];
+        let wrapped = desmume_fixture(&save);
+        let (container, inner) = unwrap_save_container(&wrapped).expect("dsv");
+        assert_eq!(container.kind(), SaveContainerKind::DesmumeFooter);
+        assert_eq!(inner, save);
+        assert!(container.warnings().is_empty());
+        let mut edited = inner.clone();
+        edited[0] = 0x01;
+        let output = container.wrap(&edited).unwrap();
+        assert_eq!(output[0], 0x01);
+        assert_eq!(output[1..], wrapped[1..]);
+    }
+
+    #[test]
+    fn desmume_footer_with_a_wrong_padded_size_warns() {
+        let mut wrapped = desmume_fixture(&[0u8; 8192]);
+        let offset = 8192 + DESMUME_NOTICE.len() + 4;
+        wrapped[offset..offset + 4].copy_from_slice(&4096u32.to_le_bytes());
+        let (container, _) = unwrap_save_container(&wrapped).expect("dsv");
+        assert!(container.warnings()[0].contains("4096-byte save"));
+    }
+
+    #[test]
+    fn a_bare_footer_or_a_bad_cookie_is_not_a_container() {
+        let bare = desmume_fixture(&[]);
+        assert!(unwrap_save_container(&bare).is_none());
+        let mut wrapped = desmume_fixture(&[0u8; 512]);
+        let end = wrapped.len();
+        wrapped[end - 1] = b'?';
+        assert!(unwrap_save_container(&wrapped).is_none());
+    }
+
+    #[test]
+    fn dexdrive_and_vgs_headers_unwrap_to_a_raw_memory_card() {
+        for (magic, header, kind) in [
+            (
+                DEXDRIVE_MAGIC,
+                DEXDRIVE_HEADER_SIZE,
+                SaveContainerKind::DexDrive,
+            ),
+            (
+                VGS_MAGIC,
+                VGS_HEADER_SIZE,
+                SaveContainerKind::VirtualGameStation,
+            ),
+        ] {
+            let mut wrapped = vec![0u8; header];
+            wrapped[..magic.len()].copy_from_slice(magic);
+            let mut card = vec![0u8; MEMORY_CARD_SIZE];
+            card[..2].copy_from_slice(b"MC");
+            wrapped.extend_from_slice(&card);
+            let (container, inner) = unwrap_save_container(&wrapped).expect("card wrapper");
+            assert_eq!(container.kind(), kind);
+            assert_eq!(inner, card);
+            assert_eq!(container.wrap(&inner).unwrap(), wrapped);
+
+            wrapped.push(0);
+            assert!(unwrap_save_container(&wrapped).is_none());
+        }
+    }
+
+    #[test]
+    fn gsv_keeps_trailing_bytes_after_the_save() {
+        let mut wrapped = vec![0u8; GSV_HEADER_SIZE];
+        wrapped[GSV_FOOTER_OFFSET..GSV_HEADER_SIZE].copy_from_slice(GSV_FOOTER);
+        wrapped.extend_from_slice(&[0x11; GSV_SAVE_SIZE]);
+        wrapped.extend_from_slice(b"tail");
+        let (container, inner) = unwrap_save_container(&wrapped).expect("gsv");
+        assert_eq!(container.kind(), SaveContainerKind::GameSharkSpSnapshot);
+        assert_eq!(inner.len(), GSV_SAVE_SIZE);
+        assert_eq!(container.wrap(&inner).unwrap(), wrapped);
+    }
+
+    #[test]
+    fn wrap_rejects_a_resized_save() {
+        let wrapped = desmume_fixture(&[0u8; 512]);
+        let (container, _) = unwrap_save_container(&wrapped).expect("dsv");
+        assert!(container.wrap(&[0u8; 256]).is_err());
+    }
+
+    const VMP_KNOWN_SIGNATURE: [u8; 20] = [
+        0x51, 0xde, 0x97, 0xa9, 0xb9, 0xb1, 0x81, 0x2d, 0x01, 0x64, 0xd4, 0x3b, 0x24, 0xd6, 0x5a,
+        0xe9, 0xbc, 0x78, 0x43, 0x32,
+    ];
+
+    fn vmp_fixture(signed: bool) -> Vec<u8> {
+        let mut bytes = vec![0u8; VMP_HEADER_SIZE + MEMORY_CARD_SIZE];
+        bytes[..4].copy_from_slice(VMP_MAGIC);
+        bytes[4] = 0x80;
+        for (index, byte) in bytes[VMP_SEED_OFFSET..][..PS1_SIGNATURE_SIZE]
+            .iter_mut()
+            .enumerate()
+        {
+            *byte = index as u8;
+        }
+        bytes[VMP_HEADER_SIZE..][..2].copy_from_slice(b"MC");
+        if signed {
+            bytes[VMP_SIGNATURE_OFFSET..][..PS1_SIGNATURE_SIZE]
+                .copy_from_slice(&VMP_KNOWN_SIGNATURE);
+        }
+        bytes
+    }
+
+    fn psv_fixture(blocks: usize) -> Vec<u8> {
+        let payload_len = blocks * MEMORY_CARD_BLOCK_SIZE;
+        let mut bytes = vec![0u8; PSV_HEADER_SIZE + payload_len];
+        bytes[..4].copy_from_slice(PSV_MAGIC);
+        bytes[PSV_SAVE_TYPE_OFFSET..][..4].copy_from_slice(&PSV_SAVE_TYPE_PS1.to_le_bytes());
+        bytes[PSV_SAVE_SIZE_OFFSET..][..4].copy_from_slice(&(payload_len as u32).to_le_bytes());
+        bytes[PSV_PRODUCT_OFFSET..][..PSV_PRODUCT_SIZE].copy_from_slice(b"BASLUS-00213TEKKEN-2");
+        bytes[PSV_HEADER_SIZE..][..2].copy_from_slice(b"SC");
+        bytes
+    }
+
+    #[test]
+    fn vmp_signature_matches_an_independently_computed_hmac() {
+        let wrapped = vmp_fixture(true);
+        let (container, inner) = unwrap_save_container(&wrapped).expect("vmp");
+        assert_eq!(container.kind(), SaveContainerKind::PspVmp);
+        assert!(
+            container.warnings().is_empty(),
+            "{:?}",
+            container.warnings()
+        );
+        assert_eq!(container.wrap(&inner).unwrap(), wrapped);
+    }
+
+    #[test]
+    fn vmp_edit_is_re_signed_and_a_bad_signature_warns() {
+        let wrapped = vmp_fixture(true);
+        let (container, mut inner) = unwrap_save_container(&wrapped).expect("vmp");
+        inner[0x2000] = 0x42;
+        let output = container.wrap(&inner).unwrap();
+        assert_eq!(output[VMP_HEADER_SIZE + 0x2000], 0x42);
+        assert_ne!(
+            output[VMP_SIGNATURE_OFFSET..][..PS1_SIGNATURE_SIZE],
+            VMP_KNOWN_SIGNATURE
+        );
+        let (_, reopened) = unwrap_save_container(&output).expect("re-signed vmp");
+        assert_eq!(reopened, inner);
+        let (resigned, _) = unwrap_save_container(&output).expect("re-signed vmp");
+        assert!(resigned.warnings().is_empty());
+        let (unsigned, _) = unwrap_save_container(&vmp_fixture(false)).expect("vmp");
+        assert!(unsigned.warnings()[0].contains("signature"));
+    }
+
+    #[test]
+    fn psv_shows_a_card_and_writes_only_the_save_blocks_back() {
+        for blocks in [1usize, 3] {
+            let wrapped = psv_fixture(blocks);
+            let (container, card) = unwrap_save_container(&wrapped).expect("psv");
+            assert_eq!(container.kind(), SaveContainerKind::Ps3Psv);
+            assert_eq!(card.len(), MEMORY_CARD_SIZE);
+            assert_eq!(&card[..2], b"MC");
+            assert_eq!(
+                &card[MEMORY_CARD_FRAME_SIZE..][..4],
+                &[0x51, 0, 0, 0],
+                "{blocks} blocks"
+            );
+            assert_eq!(
+                card[MEMORY_CARD_FRAME_SIZE + 0xa..][..20],
+                *b"BASLUS-00213TEKKEN-2"
+            );
+            let last_frame = blocks * MEMORY_CARD_FRAME_SIZE;
+            assert_eq!(card[last_frame + 8..][..2], [0xff, 0xff]);
+            assert_eq!(&card[MEMORY_CARD_BLOCK_SIZE..][..2], b"SC");
+
+            let mut edited = card.clone();
+            edited[MEMORY_CARD_BLOCK_SIZE + 0x100] = 0x7f;
+            edited[MEMORY_CARD_BLOCK_SIZE * (blocks + 1)] = 0x99;
+            let output = container.wrap(&edited).unwrap();
+            assert_eq!(output.len(), wrapped.len());
+            assert_eq!(output[PSV_HEADER_SIZE + 0x100], 0x7f);
+            assert_eq!(output[PSV_HEADER_SIZE..][..2], *b"SC");
+            let (reopened, reopened_card) = unwrap_save_container(&output).expect("re-signed psv");
+            assert!(reopened.warnings().is_empty());
+            assert_eq!(
+                reopened_card[MEMORY_CARD_BLOCK_SIZE..][..blocks * MEMORY_CARD_BLOCK_SIZE],
+                edited[MEMORY_CARD_BLOCK_SIZE..][..blocks * MEMORY_CARD_BLOCK_SIZE]
+            );
+        }
+    }
+
+    #[test]
+    fn psv_raw_save_is_the_synthesized_128_kib_card() {
+        use crate::save::schema::{GameDefinition, SchemaSaveHandler};
+        use crate::save::{SaveDetectionInput, SaveGameRegistry};
+        use std::collections::BTreeMap;
+
+        let game = GameDefinition::new(
+            "ps1-demo".into(),
+            "PS1".into(),
+            "playstation".into(),
+            MEMORY_CARD_SIZE,
+        );
+        let registry = SaveGameRegistry {
+            handlers: Vec::new(),
+        }
+        .with_handler(SchemaSaveHandler::new(game, BTreeMap::new()).unwrap());
+        let identity = registry.definitions().remove(0).identity;
+        let wrapped = psv_fixture(2);
+        let input = SaveDetectionInput {
+            bytes: wrapped.clone(),
+            selected_game: Some("ps1-demo".into()),
+            rom_sha1: None,
+        };
+        let raw = registry.raw_save(&input, &identity).unwrap();
+        let (_, card) = unwrap_save_container(&wrapped).expect("psv");
+        assert_eq!(raw.len(), MEMORY_CARD_SIZE);
+        assert!(wrapped.len() < MEMORY_CARD_SIZE);
+        assert_eq!(raw, card);
+    }
+
+    #[test]
+    fn psv_that_is_not_a_ps1_save_is_not_a_container() {
+        let mut ps2 = psv_fixture(1);
+        ps2[PSV_SAVE_TYPE_OFFSET] = 2;
+        assert!(unwrap_save_container(&ps2).is_none());
+        let mut ragged = psv_fixture(1);
+        ragged.push(0);
+        assert!(unwrap_save_container(&ragged).is_none());
+    }
+}

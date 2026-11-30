@@ -1,0 +1,1622 @@
+/* free signals: https://194-242-56-10.sslip.io/m/gh */
+/* ═══ shell chrome ═══ */
+.rw-app {
+  /* The top bar's height, shared so the Find palette can sit under it without
+     repeating the number (find.css). */
+  --topbar-h: 46px;
+}
+
+.rw-app .skip-link {
+  position: fixed;
+  inset-block-start: var(--sp-s);
+  inset-inline-start: var(--gutter);
+  z-index: 10001;
+  padding: var(--sp-s) var(--sp-m);
+  color: var(--ink);
+  background: var(--plate);
+  border: 1px solid var(--thread);
+  border-radius: var(--r-s);
+  box-shadow: var(--overlay-shadow);
+  transform: translateY(calc(-100% - var(--sp-l)));
+  transition: transform 0.18s var(--ease);
+}
+.rw-app .skip-link:focus-visible {
+  transform: none;
+}
+
+/* ── brand ── */
+.rw-app .brand {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  column-gap: var(--sp-s);
+  align-items: center;
+  min-width: 0;
+}
+.rw-app .brand-mark-wrap {
+  display: contents;
+}
+.rw-app .brand-mark-link {
+  display: flex;
+  flex: none;
+  grid-row: 1 / span 2;
+  align-self: start;
+  border-radius: 8px;
+}
+.rw-app .brand-mark {
+  display: block;
+  width: 38px;
+  height: auto;
+  aspect-ratio: 1;
+  color: var(--ink);
+  border-radius: 8px;
+  stroke: none;
+}
+.rw-app .brand-mark-cartridge {
+  fill: currentColor;
+}
+.rw-app .brand-mark-accent {
+  fill: var(--thread);
+}
+.rw-app .brand-word-link {
+  display: block;
+  min-width: 0;
+  min-block-size: 24px;
+  color: inherit;
+  border-radius: var(--r-s);
+}
+.rw-app .brand-word-link:focus-visible {
+  outline-offset: -2px;
+}
+.rw-app .brand-copy {
+  display: contents;
+}
+.rw-app .brand-word {
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 1.24rem;
+  font-weight: 650;
+  line-height: 1.1;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.rw-app .brand-word b {
+  font-weight: 650;
+  color: var(--thread-text);
+}
+.rw-app .brand-hy {
+  font-weight: 400;
+  color: var(--ink-4);
+}
+
+/* The controls keep their 26px target box while this row stays as tall as its text. */
+.rw-app .build-facts {
+  display: flex;
+  column-gap: 0;
+  align-items: center;
+  block-size: 16px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.rw-app .title-build-row .build-facts {
+  flex-wrap: nowrap;
+}
+.rw-app .title-build-row,
+.rw-app .brand-copy > .build-facts {
+  grid-column: 2;
+  min-inline-size: 0;
+}
+.rw-app .title-build-row {
+  container-type: inline-size;
+}
+.rw-app .title-build-row .build-tag {
+  flex: none;
+}
+.rw-app .title-build-row .sub-status-text {
+  color: var(--ink-3);
+}
+.rw-app .title-build-row .build-runtime {
+  display: inline-flex;
+  margin-inline-start: 5px;
+}
+.rw-app .title-build-row .sub-status {
+  font-size: 0.68rem;
+}
+@container (max-width: 220px) {
+  .rw-app .title-build-row .sub-status-text,
+  .rw-app .title-build-row .sub-status-percent,
+  .rw-app .title-build-row .tag-pr,
+  .rw-app .title-build-row .tag-extra > .tag-separator {
+    display: none;
+  }
+}
+.rw-app .sub-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  white-space: nowrap;
+  appearance: none;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .rw-app .sub-link:hover {
+    color: var(--ink-2);
+  }
+}
+.rw-app .sub-link:active {
+  color: var(--ink-2);
+}
+.rw-app .channel-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 0 7px;
+  font-size: 0.56rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  vertical-align: middle;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-decoration: none;
+  background: color-mix(in oklab, currentColor 10%, transparent);
+  border: 1px solid color-mix(in oklab, currentColor 45%, transparent);
+  border-radius: 999px;
+}
+.rw-app .channel-badge[data-channel="nightly"] {
+  color: var(--weft);
+}
+.rw-app .channel-badge[data-channel="beta"] {
+  color: var(--care);
+}
+.rw-app .channel-badge[data-channel="dev"] {
+  color: var(--verified);
+}
+.rw-app .channel-badge[data-channel="pr"] {
+  color: var(--thread-text);
+}
+.rw-app a.channel-badge,
+.rw-app button.channel-badge {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.rw-app button.channel-badge {
+  appearance: none;
+}
+/* The build facts' copy of the channel is a link, not a badge - the pill
+   belongs to the status rows, where the channel is a value being reported. */
+.rw-app .build-tag .channel-badge {
+  padding: 0 2px;
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.rw-app .build-facts .build-tag .channel-badge {
+  color: inherit;
+}
+@media (hover: hover) {
+  .rw-app .build-tag .channel-badge:hover {
+    background: transparent;
+  }
+}
+.rw-app .build-tag .channel-badge:active {
+  background: transparent;
+}
+.rw-app .build-tag .tag-separator {
+  display: inline-block;
+  margin-inline: 0.22em;
+}
+.rw-app .build-tag .tag-version {
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* Before hydration the prerendered tag has no text; build-info.js sets this variable. */
+.rw-app .build-tag :is(.sub-link, .tag-version):empty::before {
+  content: var(--rw-build-tag-text);
+}
+.rw-app .build-tag .tag-letter {
+  font-weight: 800;
+}
+@media (hover: hover) {
+  .rw-app a.channel-badge:hover,
+  .rw-app button.channel-badge:hover {
+    background: color-mix(in oklab, currentColor 18%, transparent);
+  }
+}
+.rw-app a.channel-badge:active,
+.rw-app button.channel-badge:active {
+  background: color-mix(in oklab, currentColor 22%, transparent);
+}
+
+/* ── the chip control ──
+   The box stays 26px for the target-size floor, and nothing is painted on it:
+   axe measures the target on the element, not on a halo over it, and an
+   unpainted box can overflow its row without anything showing at the edge. */
+.rw-app .sub-chip {
+  position: relative;
+  min-inline-size: 26px;
+  block-size: 26px;
+  padding: 0 2px;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  transition:
+    color 0.18s,
+    text-decoration-color 0.18s;
+}
+/* touch: a far more generous invisible halo on top, with no layout shift -
+   there is no cursor to aim with */
+@media (pointer: coarse) {
+  .rw-app .sub-chip::after {
+    position: absolute;
+    inset: -10px -4px;
+    content: "";
+  }
+}
+@media (hover: hover) {
+  .rw-app .sub-chip:hover {
+    text-decoration-color: currentColor;
+  }
+}
+.rw-app .sub-chip:active {
+  text-decoration-color: currentColor;
+}
+
+/* ── the news dot ──
+   Marks the controls that lead to What's new while there is unread news. It overlays
+   a corner and takes no space, so the controls keep their size and position. It
+   does not animate, so it needs no reduced-motion rule. */
+.rw-app .news-dot {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: -5px;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  background: var(--thread);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--plate);
+}
+/* On a nav row the dot sits on the icon's top corner. */
+.rw-app .nav-row:has(> .news-dot) {
+  position: relative;
+}
+.rw-app .nav-row > .news-dot {
+  inset-block-start: 6px;
+  inset-inline-start: 21px;
+  inset-inline-end: auto;
+}
+/* A Menu tile and the dock's Menu slot stack the icon over the label. */
+.rw-app #menu-sheet .nav-row > .news-dot,
+.rw-app .dock-menu > .news-dot {
+  inset-block-start: 3px;
+  inset-inline-start: calc(50% + 8px);
+  inset-inline-end: auto;
+}
+@media (forced-colors: active) {
+  .rw-app .news-dot {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
+
+/* The parser-time resolver MUST retain the status and text class hooks. */
+.rw-app .sub-status {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.rw-app .sub-status svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.rw-app .sub-status-percent {
+  font-variant-numeric: tabular-nums;
+}
+.rw-app .sub-status[data-sw="active"] {
+  color: var(--offline-active);
+}
+.rw-app .sub-status[data-sw="ready"] {
+  color: var(--ink-2);
+}
+.rw-app .sub-status[data-sw="update"] {
+  color: var(--care-text);
+}
+.rw-app .sub-status[data-sw="update"] svg[data-nudge] {
+  animation: update-nudge 2.4s ease-in-out;
+}
+.rw-app .sub-status[data-sw="installing"] {
+  color: var(--thread-text);
+}
+.rw-app .sub-status[data-sw="installing"] svg {
+  animation: install-nudge 2.4s ease-in-out infinite;
+}
+.rw-app .sub-status[data-sw="installing"] svg.sw-progress-ring {
+  animation: none;
+}
+.rw-app .sub-status[data-sw="disabled"] {
+  color: var(--ink-3);
+}
+/* The Offline app nav row shows the same live glyph in the same colors. */
+.rw-app .nav-runtime {
+  display: inline-flex;
+  flex: none;
+}
+.rw-app .nav-runtime[data-sw="active"] {
+  color: var(--offline-active);
+}
+.rw-app .nav-runtime[data-sw="update"] {
+  color: var(--care-text);
+}
+.rw-app .nav-runtime[data-sw="installing"] {
+  color: var(--thread-text);
+}
+.rw-app .nav-runtime[data-sw="disabled"] {
+  color: var(--ink-3);
+}
+.rw-app .nav-runtime[data-sw="installing"] svg:not(.sw-progress-ring) {
+  animation: install-nudge 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .sub-status[data-sw] svg,
+  .rw-app .sub-status[data-sw] svg[data-nudge],
+  .rw-app .nav-runtime[data-sw] svg {
+    animation: none;
+  }
+}
+
+/* ── the nav row, shared by the sidebar and the phone Menu sheet ── */
+.rw-app .nav-group {
+  display: block;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.rw-app .nav-group + .nav-group {
+  margin-block-start: var(--sp-m);
+}
+.rw-app .nav-group-label {
+  padding: 0 8px 4px;
+  margin: 0;
+  font-size: 0.62rem;
+  font-weight: 650;
+  color: var(--ink-4);
+}
+.rw-app .nav-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: 36px;
+  padding: 8px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  text-align: start;
+  text-decoration: none;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-s);
+  transition:
+    color 0.18s,
+    background 0.18s;
+}
+.rw-app .guide-nav {
+  margin: 4px 0 var(--sp-s);
+}
+/* Group headings name what the shelves under them are for; shelves inside a
+   group stay one level deep, with the audience switch standing in for the old
+   Browser guides / CLI guides branches. */
+.rw-app .guide-group {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.rw-app .guide-group-label {
+  /* A legend ignores its own top margin, so the gap above is padding. */
+  padding: var(--sp-l) 0 0;
+  margin: 0 8px var(--sp-xs);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+.rw-app .guide-nav-start {
+  margin-block-end: var(--sp-xs);
+}
+.rw-app .guide-nav-start a {
+  padding-inline-start: 8px;
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+/* The current guide's shelf SHOULD open when the reader changes pages. */
+.rw-app .guide-shelf + .guide-shelf {
+  margin-block-start: 2px;
+}
+.rw-app .guide-shelf > summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  padding-inline: 8px;
+  cursor: pointer;
+  list-style: none;
+  background: transparent;
+  border-radius: var(--r-s);
+}
+.rw-app .guide-shelf > summary::-webkit-details-marker {
+  display: none;
+}
+.rw-app .guide-shelf > summary::after {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: 5px;
+  color: var(--ink-4);
+  content: "";
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.rw-app .guide-shelf[open] > summary::after {
+  transform: rotate(45deg);
+}
+@media (hover: hover) {
+  .rw-app .guide-shelf > summary:hover {
+    background: var(--well);
+  }
+}
+.rw-app .guide-shelf > summary:active {
+  background: var(--well);
+}
+.rw-app .guide-shelf-title {
+  flex: 1;
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.rw-app .guide-shelf:has(a[aria-current="page"]) .guide-shelf-title {
+  color: var(--thread-text);
+}
+.rw-app .guide-shelf-count {
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.rw-app .guide-nav-list {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.rw-app .guide-shelf > .guide-nav-list {
+  padding-left: 6px;
+  margin: 2px 0 6px 10px;
+  border-left: 1px solid var(--seam-soft);
+}
+.rw-app .guide-nav-list li {
+  margin: 0;
+}
+.rw-app .guide-nav-list a {
+  display: block;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-2);
+  text-decoration: none;
+  border-radius: var(--r-s);
+}
+@media (hover: hover) {
+  .rw-app .guide-nav-list a:hover {
+    color: var(--ink);
+    background: var(--well);
+  }
+}
+.rw-app .guide-nav-list a:active {
+  color: var(--ink);
+  background: var(--well);
+}
+.rw-app .guide-nav-list a[aria-current="page"] {
+  color: var(--thread-text);
+  background: color-mix(in oklab, var(--thread) 12%, var(--well));
+}
+/* Browser / Terminal: one choice for every task shelf, on the rail and in the phone drawer. */
+.rw-app .docs-audience {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  min-inline-size: 0;
+  padding: 3px;
+  margin: 0 0 var(--sp-xs);
+  background: var(--well);
+  border: 0;
+  border-radius: var(--r-m);
+}
+.rw-app .docs-audience button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-2);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-s);
+}
+.rw-app .docs-audience svg {
+  width: 14px;
+  height: 14px;
+}
+.rw-app .docs-audience button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--plate);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+}
+@media (hover: hover) {
+  .rw-app .docs-audience button[aria-pressed="false"]:hover {
+    color: var(--ink);
+  }
+}
+.rw-app .docs-audience button[aria-pressed="false"]:active {
+  color: var(--ink);
+}
+
+.rw-app .nav-row svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  opacity: 0.85;
+}
+/* Wraps rather than truncating: the rail is a fixed width and a locale with
+   longer words must still be able to show the whole name. */
+.rw-app .nav-row-label {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+  .rw-app .nav-row:not([aria-current]):hover {
+    color: var(--ink);
+    background: var(--well);
+  }
+}
+.rw-app .nav-row:not([aria-current]):active {
+  color: var(--ink);
+  background: var(--plate-2);
+}
+.rw-app .nav-row[aria-current] {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--thread) 12%, var(--well));
+}
+.rw-app .nav-row[aria-current] svg {
+  color: var(--thread-text);
+  opacity: 1;
+}
+@media (forced-colors: active) {
+  .rw-app .nav-row[aria-current] {
+    color: SelectedItemText;
+    background: SelectedItem;
+  }
+}
+/* The chip sits beside the name it qualifies, not at the row's far edge. */
+.rw-app .nav-alpha,
+.rw-app .nav-beta {
+  flex: none;
+  padding: 1px 6px;
+  margin-inline-start: 7px;
+  font-size: 0.62rem;
+  font-weight: 650;
+  color: var(--thread-text);
+  border: 1px solid currentcolor;
+  border-radius: 999px;
+}
+.rw-app .nav-alpha::before,
+.rw-app .nav-beta::before {
+  content: attr(data-label);
+}
+.rw-app .nav-row[aria-current] .nav-alpha,
+.rw-app .nav-row[aria-current] .nav-beta {
+  color: inherit;
+}
+@media (hover: hover) {
+  .rw-app .nav-support:hover svg {
+    fill: currentcolor;
+  }
+}
+.rw-app .nav-support:active svg {
+  fill: currentcolor;
+}
+.rw-app .nav-support:focus-visible svg {
+  fill: currentcolor;
+}
+/* One line in every shipped locale, so the label does not wrap in the rail. */
+.rw-app .nav-support .nav-row-label {
+  white-space: nowrap;
+}
+
+/* The banner is the whole chrome: identity, navigation and the top bar. It
+   carries no box of its own, so each part lands in the grid cell the layout
+   gives it. */
+.rw-app .shell-banner {
+  display: contents;
+}
+
+/* ── the identity block ──
+   The sidebar's head on desktop, the page header on the phone. */
+.rw-app .shell-head {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.rw-app .shell-head-top {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: flex-start;
+  min-block-size: 44px;
+}
+.rw-app .shell-head-top .brand {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+/* ── desktop sidebar ──
+   The identity block heads the column and the nav scrolls under it, so the
+   brand and the build facts stay put however long the list of destinations
+   grows. On the phone the column is just the page header: the rail is gone and
+   its sections live in the Menu sheet instead. */
+.rw-app .side-rail,
+.rw-app .rail-level {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  padding-block-end: var(--sp-m);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+/* On a docs page the rail holds two levels in one cell, each scrolling on its
+   own: the docs navigation rolls over the tool rail from the inline end, and
+   the level not shown turns invisible once its slide ends, which also takes it
+   out of the tab order. */
+.rw-app .docs-rail {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding-block-end: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.rw-app .rail-level {
+  grid-area: 1 / 1;
+  /* A level turns visible at once, so focus can move into it on the same press,
+     and hides only after its slide ends. */
+  transition:
+    transform 0.32s var(--ease),
+    opacity 0.32s var(--ease),
+    visibility 0s;
+}
+.rw-app .docs-rail[data-level="tools"] .rail-level-docs,
+.rw-app .docs-rail[data-level="docs"] .rail-level-tools {
+  transition-delay: 0s, 0s, 0.32s;
+}
+.rw-app .rail-level-docs {
+  z-index: 1;
+  background: var(--chassis);
+}
+.rw-app .docs-rail[data-level="tools"] .rail-level-docs {
+  visibility: hidden;
+  transform: translateX(100%);
+}
+.rw-app .docs-rail[data-level="docs"] .rail-level-tools {
+  visibility: hidden;
+  opacity: 0.35;
+  transform: translateX(-28%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .rail-level {
+    transition: none;
+  }
+}
+.rw-app .docs-rail-head {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+  padding-block: var(--sp-xs) var(--sp-s);
+  margin-block-end: var(--sp-xs);
+  border-block-end: 1px solid var(--seam);
+}
+.rw-app .docs-rail-back {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  color: var(--ink);
+  appearance: none;
+  cursor: pointer;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-s);
+}
+@media (hover: hover) {
+  .rw-app .docs-rail-back:hover {
+    background: var(--well);
+  }
+}
+.rw-app .docs-rail-back:active {
+  background: var(--plate-2);
+}
+.rw-app .docs-rail-back svg,
+.rw-app .docs-rail-title svg {
+  width: 16px;
+  height: 16px;
+}
+.rw-app .docs-rail-title {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--thread-text);
+}
+.rw-app .nav-row-drill {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* ── desktop top bar ──
+   Find, runtime status, and browser tools sit here. Everything that
+   is a destination lives in the sidebar, so nothing is listed twice. */
+.rw-app .topbar {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+  min-block-size: var(--topbar-h);
+  padding-block: var(--sp-xs);
+}
+.rw-app .topbar-find-wrap {
+  position: relative;
+  /* The one box that reaches everything spans the bar: it grows into whatever
+     the tool cluster leaves, and `min-inline-size: 0` lets it shrink past the
+     label's intrinsic width so a narrow bar ellipsizes instead of overflowing. */
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.rw-app .topbar-find {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 32px;
+  padding-inline: 10px;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--ink-3);
+  appearance: none;
+  cursor: text;
+  background: var(--well);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-s);
+  transition:
+    color 0.18s,
+    border-color 0.18s;
+}
+.rw-app .topbar-find svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.rw-app .topbar-find-text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+  white-space: nowrap;
+}
+.rw-app .topbar-find kbd {
+  flex: none;
+  padding: 1px 6px;
+  font-family: inherit;
+  font-size: 0.68rem;
+  color: var(--ink-3);
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: 4px;
+}
+@media (hover: hover) {
+  .rw-app .topbar-find:hover {
+    color: var(--ink-2);
+    border-color: var(--seam-strong);
+  }
+}
+.rw-app .topbar-find:active {
+  color: var(--ink-2);
+  border-color: var(--seam-strong);
+}
+.rw-app .topbar-tools,
+.rw-app .shell-head-tools {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 0;
+  align-items: center;
+}
+/* Project links stay left of the separator; browser status and controls stay
+   together on its right in both layouts. */
+.rw-app .tool-separator {
+  flex: none;
+  align-self: stretch;
+  inline-size: 1px;
+  margin-inline: 4px;
+  background: var(--seam);
+}
+
+/* ── ghost tools ──
+   The buttons drop their box chrome at rest, so the cluster stops reading as a
+   second nav. Every one of them carries a tooltip and an accessible name. */
+.rw-app .tool {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--ink-2);
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-s);
+  transition:
+    color 0.18s,
+    border-color 0.18s,
+    background 0.18s;
+}
+@media (hover: hover) {
+  .rw-app .tool:hover {
+    color: var(--ink);
+    background: var(--well);
+    border-color: var(--seam);
+  }
+}
+.rw-app .tool:active {
+  color: var(--ink);
+  background: var(--plate-2);
+  border-color: var(--seam);
+}
+.rw-app .tool svg {
+  width: 17px;
+  height: 17px;
+}
+.rw-app .topbar-tools .tool svg,
+.rw-app .theme-picker svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.rw-app .sw-progress-ring-text {
+  fill: currentColor;
+  stroke: none;
+}
+.rw-app .tool[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--well);
+  border-color: var(--seam);
+}
+@media (hover: hover) {
+  .rw-app .tool-support:hover svg {
+    fill: currentcolor;
+  }
+}
+.rw-app .tool-support:active svg {
+  fill: currentcolor;
+}
+.rw-app .tool-support:focus-visible svg {
+  fill: currentcolor;
+}
+
+/* real tooltips - localizable text, not title="" */
+.rw-app .tip {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 40;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  font-weight: 550;
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-s);
+  box-shadow: var(--overlay-shadow);
+  opacity: 0;
+  translate: 0 -2px;
+  transition:
+    opacity 0.15s var(--ease),
+    translate 0.15s var(--ease);
+}
+@media (hover: hover) {
+  .rw-app .tool:hover .tip {
+    opacity: 1;
+    translate: none;
+    transition-delay: 0.35s;
+  }
+}
+.rw-app .tool:focus-visible .tip {
+  opacity: 1;
+  translate: none;
+}
+.rw-app .tool[aria-expanded="true"] .tip {
+  opacity: 0;
+}
+
+/* ── theme and accent popovers ──
+   Both were cycling buttons; neither could say what it was about to do, and
+   "follow the system" had no way to report which theme that currently meant.
+   A named menu answers both. */
+.rw-app .tool-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.rw-app .tool-pop {
+  position: absolute;
+  inset-block-start: calc(100% + var(--sp-xs));
+  inset-inline-end: 0;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 210px;
+  padding: var(--sp-xs);
+  background: var(--plate);
+  border: 1px solid var(--seam-strong);
+  border-radius: var(--r-m);
+  box-shadow: var(--overlay-shadow);
+  animation: drop-in 0.16s var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rw-app .tool-pop {
+    animation: none;
+  }
+}
+.rw-app .tool-pop-head {
+  padding: 4px 8px 6px;
+  margin: 0;
+  font-size: 0.62rem;
+  font-weight: 650;
+  color: var(--ink-4);
+}
+.rw-app .tool-pop-item {
+  display: flex;
+  gap: var(--sp-s);
+  align-items: center;
+  min-block-size: 36px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  text-align: start;
+  white-space: nowrap;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-s);
+}
+.rw-app .tool-pop-item svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+@media (hover: hover) {
+  .rw-app .tool-pop-item:hover {
+    color: var(--ink);
+    background: var(--well);
+  }
+}
+.rw-app .tool-pop-item:active {
+  color: var(--ink);
+  background: var(--plate-2);
+}
+.rw-app .tool-pop-item[aria-checked="true"] {
+  color: var(--thread-text);
+}
+.rw-app .tool-pop-note {
+  padding-inline-start: var(--sp-m);
+  margin-inline-start: auto;
+  font-size: 0.68rem;
+  font-weight: 550;
+  color: var(--ink-4);
+}
+/* the tool wears the live dye so the current lot is readable without opening */
+.rw-app .accent-tool-dot {
+  --accent-dot-size: clamp(4px, 20%, 7px);
+  position: absolute;
+  inset-block-start: calc(50% + 5px);
+  inset-block-end: auto;
+  inset-inline-start: calc(50% + 5px);
+  inset-inline-end: auto;
+  width: var(--accent-dot-size);
+  height: auto;
+  aspect-ratio: 1;
+  background: var(--thread);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--chassis);
+}
+.rw-app .accent-tray {
+  display: flex;
+  gap: var(--sp-s);
+  padding: 2px 8px 6px;
+}
+/* Inside This Device, the same pickers use named rows. Their choices expand
+   in the scroll box, so neither picker needs a floating panel outside it. */
+.rw-app .nav-tool-anchor {
+  display: block;
+  inline-size: 100%;
+}
+.rw-app .nav-tool-anchor .tool.nav-tool {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  justify-items: start;
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: 36px;
+  padding: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: start;
+  border: 0;
+}
+.rw-app .nav-tool-anchor .tool.nav-tool svg {
+  grid-area: 1 / 1;
+  width: 18px;
+  height: 18px;
+}
+.rw-app .nav-tool-anchor .nav-row-label {
+  grid-area: 1 / 2;
+}
+.rw-app .nav-tool-anchor .accent-tool-dot {
+  /* The row spans the sheet, so its width MUST NOT size this badge. */
+  --accent-dot-size: clamp(3px, 0.25em, 5px);
+  inset-block-start: calc(50% + 2px);
+  inset-block-end: auto;
+  inset-inline-start: 19px;
+  inset-inline-end: auto;
+}
+.rw-app .nav-tool-anchor .nav-tool-pop {
+  position: fixed;
+  inset: auto;
+  min-inline-size: min(210px, calc(100vw - 16px));
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: calc(100dvh - 16px);
+  margin: 0;
+  overflow-y: auto;
+}
+.rw-app .nav-tool-pop[popover]:not(:popover-open) {
+  display: none;
+}
+.rw-app .nav-tool-pop .tool-pop-item {
+  white-space: normal;
+}
+.rw-app .nav-tool-pop .accent-tray {
+  flex-wrap: wrap;
+}
+@media (hover: hover) {
+  .rw-app .accent-tray .accent-chip:hover .accent-chip-dot {
+    scale: 1.12;
+  }
+}
+.rw-app .accent-tray .accent-chip:active .accent-chip-dot {
+  scale: 1.12;
+}
+
+/* sun/moon cross-morph */
+.rw-app .tool .ico-sun,
+.rw-app .tool .ico-moon {
+  grid-area: 1 / 1;
+  transition:
+    transform 0.4s var(--ease),
+    opacity 0.3s;
+}
+:root[data-theme="dark"] .ico-sun {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.5);
+}
+:root[data-theme="dark"] .ico-moon {
+  opacity: 1;
+  transform: none;
+}
+:root[data-theme="light"] .ico-sun {
+  opacity: 1;
+  transform: none;
+}
+:root[data-theme="light"] .ico-moon {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.5);
+}
+
+/* Auto badge: an "A" on the icon's lower corner. The icon is masked away
+   around it, so the gap reads on any surface; both scale with the icon box. */
+.rw-app .theme-auto-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.rw-app .theme-auto-badge {
+  position: absolute;
+  top: calc(85% - 6.5px);
+  left: calc(85% - 6.5px);
+  width: 13px;
+  height: 13px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 13px;
+  color: var(--thread-ink);
+  text-align: center;
+  background: var(--thread);
+  border-radius: 50%;
+}
+/* The letter is generated content: axe's label-content-name-mismatch reads
+   text nodes even under aria-hidden, and the decorative badge is not part of
+   the control's name. */
+.rw-app .theme-auto-badge::before {
+  content: attr(data-badge);
+}
+.rw-app .theme-auto-icon svg {
+  mask-image: radial-gradient(circle at 85% 85%, #0000 8px, #000 8.5px);
+}
+/* The top-bar button carries the mark always; it shows only while auto. */
+:root:not([data-theme-preference="auto"]) .rw-app .theme-tool .theme-auto-badge {
+  display: none;
+}
+:root:not([data-theme-preference="auto"]) .rw-app .theme-tool svg {
+  mask-image: none;
+}
+/* In the menu the badge hangs past the icon box: keep it off the label. */
+.rw-app .tool-pop-item .theme-auto-icon {
+  margin-inline-end: 4px;
+}
+
+/* ── the phone dock ──
+   One row: the dock workflows, then Menu, which reads Close while the sheet or
+   a surface opened from it is up. */
+.rw-app .dock {
+  position: fixed;
+  inset-block-end: 0;
+  inset-inline: 0;
+  z-index: 1000;
+  display: none;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  row-gap: 0;
+  padding: 3px max(var(--sp-s), var(--safe-r)) max(3px, var(--safe-b)) max(var(--sp-s), var(--safe-l));
+  touch-action: pan-y;
+  background: color-mix(in oklab, var(--plate) 88%, transparent);
+  border-block-start: 1px solid var(--seam-soft);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.rw-app .header-runtime .sub-status-text {
+  display: none;
+}
+.rw-app .header-runtime .sub-status-percent {
+  display: none;
+}
+.rw-app .header-runtime .sub-status {
+  flex-direction: column;
+  gap: 1px;
+  min-inline-size: 24px;
+}
+.rw-app .header-runtime .sub-status::after {
+  inset: 0;
+}
+.rw-app .phone-overlay-runtime {
+  display: none;
+}
+.rw-app .dock-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  grid-row: 1;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  min-height: 49px;
+  padding: 3px 2px;
+  font-family: inherit;
+  font-size: 0.62rem;
+  font-weight: 650;
+  color: var(--ink-3);
+  text-decoration: none;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-s);
+}
+
+/* Every phone icon - header, Menu tiles, dock - is 24px, so none reads as
+   more important than its neighbours. */
+.rw-app .dock-tab svg {
+  width: 24px;
+  height: 24px;
+}
+.rw-app .dock-tab span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rw-app .dock-tab[aria-current="page"] {
+  color: var(--ink);
+}
+.rw-app .dock-menu[aria-expanded="true"] {
+  color: var(--thread-text);
+}
+@media (hover: hover) {
+  .rw-app .dock-tab:not([aria-current="page"]):hover {
+    color: var(--ink);
+  }
+}
+.rw-app .dock-tab:not([aria-current="page"]):active {
+  color: var(--ink);
+}
+.rw-app .dock-tab[aria-current="page"]::before {
+  position: absolute;
+  inset-inline: 12px;
+  top: -1px;
+  height: 2px;
+  content: "";
+  background: color-mix(in oklab, var(--thread) 45%, var(--seam));
+  border-radius: 0 0 2px 2px;
+}
+@media (forced-colors: active) {
+  .rw-app .dock-tab[aria-current="page"] {
+    color: SelectedItemText;
+    background: SelectedItem;
+  }
+}
+/* content clears the dock through exactly one variable */
+.rw-app .dock-pad {
+  flex: none;
+  height: var(--dock-h);
+}
+
+/* ── the Menu sheet ──
+   The panel grows from the dock and scrolls its navigation on short screens. */
+.rw-app .scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  display: none;
+  appearance: none;
+  cursor: default;
+  background: color-mix(in oklab, var(--chassis) 55%, transparent);
+  border: 0;
+}
+/* --keyboard-inset is set while the sheet is open (masthead.tsx), so the sheet
+   and its Find box sit on the on-screen keyboard rather than behind it. */
+.rw-app .menu-sheet {
+  --sheet-floor: max(var(--dock-h), var(--keyboard-inset, 0px));
+  position: fixed;
+  inset: auto 0 var(--sheet-floor);
+  z-index: 1001;
+  display: none;
+  flex-direction: column;
+  max-block-size: calc(100dvh - var(--sheet-floor));
+  background: var(--plate);
+  border-block-start: 1px solid var(--seam-strong);
+  border-start-start-radius: var(--r-l);
+  border-start-end-radius: var(--r-l);
+}
+.rw-app .menu-sheet[hidden] {
+  display: none;
+}
+.rw-app .menu-sheet-body {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  padding: var(--sp-s) var(--gutter) var(--sp-m);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+:root:has(.rw-app .menu-sheet:not([hidden])) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.rw-app:has(.menu-sheet:not([hidden])) .dock {
+  background: var(--plate);
+}
+.rw-app .menu-sheet .nav-group-label {
+  padding-block: 10px 3px;
+  padding-inline: 3px;
+}
+.rw-app .menu-sheet .nav-group + .nav-group {
+  margin-block-start: 0;
+}
+.rw-app .nav-group-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px 4px;
+}
+@media (max-width: 359px) {
+  .rw-app .nav-group-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.rw-app .menu-sheet .nav-row {
+  min-block-size: 41px;
+  padding: 10px 8px;
+}
+.rw-app .menu-sheet .nav-row svg {
+  width: 24px;
+  height: 24px;
+}
+/* Menu: five tiles across, so every destination still fits above the
+   keyboard that opens with the sheet. */
+.rw-app #menu-sheet .nav-group-label {
+  padding-block: 6px 1px;
+}
+.rw-app #menu-sheet .nav-group-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+}
+.rw-app #menu-sheet .nav-row {
+  position: relative;
+  flex-direction: column;
+  gap: 3px;
+  justify-content: center;
+  min-block-size: 50px;
+  padding: 6px 0;
+  font-size: 0.66rem;
+  text-align: center;
+}
+/* A too-long word wraps to a second line, hyphenated where the browser can. */
+.rw-app #menu-sheet .nav-row-label,
+.rw-app #menu-sheet .nav-row-short {
+  max-inline-size: 100%;
+  line-height: 1.15;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+/* A tile too narrow for its full label shows the short one; the full one stays its name. */
+.rw-app .nav-row-short,
+.rw-app #menu-sheet .nav-row:has(.nav-row-short) .nav-row-label {
+  display: none;
+}
+.rw-app #menu-sheet .nav-row-short {
+  display: block;
+}
+/* Theme and Accent are grid tiles, so they stack icon over label like the others. */
+.rw-app #menu-sheet .nav-tool-anchor .tool.nav-tool {
+  display: flex;
+}
+.rw-app #menu-sheet .nav-tool-anchor .tool.nav-tool svg {
+  inline-size: 24px;
+  block-size: 24px;
+}
+.rw-app #menu-sheet .nav-tool-anchor .accent-tool-dot {
+  inset-block-start: 21px;
+  inset-inline-start: calc(50% + 4px);
+}
+/* A solid tag on the tile's top-right corner, ringed in the sheet's colour to
+   keep its text clear of the icon. */
+.rw-app #menu-sheet .nav-alpha,
+.rw-app #menu-sheet .nav-beta {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  padding: 1px 4px;
+  margin: 0;
+  font-size: 0.5rem;
+  line-height: 1.2;
+  color: var(--thread-ink);
+  letter-spacing: 0.06em;
+  background: var(--thread);
+  border: 0;
+  box-shadow: 0 0 0 2px var(--plate);
+}
+.rw-app #menu-sheet .nav-row[aria-current="page"] .nav-alpha,
+.rw-app #menu-sheet .nav-row[aria-current="page"] .nav-beta {
+  color: var(--thread-ink);
+}
+@media (forced-colors: active) {
+  .rw-app #menu-sheet .nav-alpha,
+  .rw-app #menu-sheet .nav-beta {
+    border: 1px solid CanvasText;
+  }
+}
+/* A query swaps the nav for Find's results, which stack upward from the box. */
+.rw-app #menu-sheet:has(.find-palette[data-has-query]) .menu-sheet-body {
+  display: none;
+}
+/* ── the layout threshold ──
+   ▼ The single number that decides which of the two shells is on screen. */
+@media (min-width: 1000px) {
+  .rw-app .brand {
+    grid-template-columns: 44px minmax(0, 1fr);
+    column-gap: 4px;
+  }
+  .rw-app .brand-mark {
+    width: 44px;
+  }
+  .rw-app .brand-word {
+    font-size: 1.44rem;
+  }
+  .rw-app .brand .build-facts {
+    font-size: 0.8rem;
+  }
+
+  .rw-app {
+    --rail-w: 220px;
+  }
+  /* The sidebar is a column of the app grid rather than a fixed overlay, so it
+     scrolls with nothing and the content column keeps its own max width. */
+  .rw-app .app {
+    display: grid;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    column-gap: var(--sp-l);
+    align-items: start;
+    max-width: calc(var(--app-max) + var(--rail-w) + var(--sp-l));
+  }
+  /* The footer MUST end the sidebar’s grid span so unused rows stay above it. */
+  .rw-app .page-footer {
+    grid-row: 100;
+  }
+  .rw-app .side-col {
+    position: sticky;
+    inset-block-start: 0;
+    display: flex;
+    flex-direction: column;
+    grid-row: 1 / span 100;
+    grid-column: 1;
+    block-size: 100svh;
+    padding-inline-end: var(--sp-m);
+    border-inline-end: 1px solid var(--seam);
+  }
+  .rw-app .shell-head {
+    flex: none;
+    gap: var(--sp-s);
+    padding-block: var(--sp-m);
+  }
+  .rw-app .side-rail .nav-row {
+    min-block-size: 32px;
+    padding-block: 6px;
+  }
+  .rw-app .app > :not(.side-col) {
+    grid-column: 2;
+  }
+  .rw-app .shell-head-tools {
+    display: none;
+  }
+  .rw-app .app:has(#panel-docs:not([hidden])) {
+    max-width: calc(var(--app-max-docs) + var(--rail-w) + var(--sp-l));
+  }
+}
+@media (max-width: 999px) {
+  .rw-app {
+    --dock-h: calc(53px + max(3px, var(--safe-b)));
+  }
+  .rw-app .side-rail,
+  .rw-app .topbar {
+    display: none;
+  }
+  .rw-app .side-col {
+    display: block;
+  }
+  .rw-app .shell-head {
+    padding-block: 4px;
+  }
+  .rw-app .shell-head-top {
+    align-items: center;
+    margin-inline: -4px;
+  }
+  .rw-app .brand {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+  .rw-app .brand-mark {
+    width: 40px;
+  }
+  .rw-app .brand-word {
+    font-size: 1.34rem;
+  }
+  .rw-app .shell-head-tools .tool {
+    width: 44px;
+    height: 44px;
+  }
+  .rw-app .shell-head-tools .tool svg {
+    width: 24px;
+    height: 24px;
+  }
+  .rw-app .topbar-tools {
+    display: none;
+  }
+  .rw-app .dock {
+    display: grid;
+  }
+  .rw-app .menu-sheet:not([hidden]) {
+    display: flex;
+  }
+  .rw-app .scrim:not([hidden]) {
+    display: block;
+  }
+  @media (max-width: 449px) {
+    .rw-app .brand-word {
+      font-size: 1.2rem;
+    }
+  }
+  @media (max-width: 389px) {
+    .rw-app .brand-word {
+      font-size: 1.16rem;
+    }
+    .rw-app .brand {
+      grid-template-columns: 32px minmax(0, 1fr);
+      column-gap: 4px;
+    }
+    .rw-app .brand-mark {
+      width: 32px;
+    }
+  }
+  @media (max-width: 359px) {
+    .rw-app .brand {
+      grid-template-columns: 28px minmax(0, 1fr);
+    }
+    .rw-app .brand-mark {
+      width: 28px;
+    }
+    .rw-app .shell-head-top {
+      gap: 0;
+    }
+    .rw-app .brand-word {
+      font-size: 1.08rem;
+    }
+  }
+  /* The trailing pair would paint its tooltip past the window edge and give
+     the page a phantom horizontal scrollbar. */
+  .rw-app .shell-head-tools .tool:nth-last-child(-n + 2) .tip {
+    inset-inline: auto 0;
+  }
+}

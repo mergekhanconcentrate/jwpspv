@@ -1,0 +1,456 @@
+name: Set up build environment
+description: >-
+  Shared toolchain setup for the CI jobs: apt packages, mise-pinned tools,
+  Rust components/targets, cargo cache, WASI SDK, webapp node_modules, and
+  Playwright browsers. Every piece is opt-in so a job installs only what it
+  actually runs - the whole point of splitting CI into narrow jobs.
+
+inputs:
+  tools:
+    description: >-
+      Space-separated short names of the .config/mise.toml tools this job needs
+      (node, rust, binaryen, cargo-deny, cargo-machete,
+      cargo-semver-checks, actionlint, shellcheck, hadolint). Everything else
+      is disabled. An unknown name fails the job. Empty installs every pinned
+      tool.
+    default: ""
+  apt-packages:
+    description: Space-separated system dependencies to ensure (empty skips the apt step).
+    default: ""
+  rust-components:
+    description: Space-separated rustup components to add to the mise-pinned toolchain.
+    default: ""
+  rust-targets:
+    description: Space-separated rustup targets to add to the mise-pinned toolchain.
+    default: ""
+  cargo-cache:
+    description: Restore/save the cargo build cache. Set to false for jobs that never compile Rust.
+    default: "true"
+  cargo-cache-workspaces:
+    description: >-
+      Newline-separated Cargo workspaces for the cargo cache, as Swatinem/rust-cache
+      `workspaces` takes them (a directory, or `directory -> target`). Empty caches
+      the root workspace only. A workspace with its own Cargo.lock and target
+      directory, such as `fuzz`, is cached only when listed.
+    default: ""
+  cargo-cache-targets:
+    description: Cache Cargo target artifacts. Set to false when the caller manages a separate target cache.
+    default: "true"
+  cargo-cache-key:
+    description: >-
+      Extra part for the cargo cache key. rust-cache keys by job, runner OS and
+      runner architecture, so matrix legs that share all three but build for
+      different targets (the two darwin emulator legs on one macos-15 image)
+      MUST pass something that tells them apart, or each restores the other's
+      target/ and rebuilds its dependencies. Empty keeps the plain key.
+    default: ""
+  ccache:
+    description: >-
+      Install ccache and cache its object store. Only worth it for jobs that
+      compile the vendored C sources (libarchive, the LZMA SDK); anything else
+      pays the install for nothing.
+    default: "false"
+  ccache-maxsize:
+    description: >-
+      Object-store ceiling handed to ccache. A full native + wasm object set
+      measures 60-120 MB, so the default leaves room for a few toolchain
+      generations without crowding the 10 GiB Actions budget.
+    default: 300M
+  sccache:
+    description: Install sccache and persist up to 1 GiB of Rust compiler results.
+    default: "false"
+  cache-save:
+    description: Save restored caches. Set to false for workflow_run jobs, which are restore-only.
+    default: "true"
+  cache-restore:
+    description: >-
+      "false" restores and saves no cache at all, mise's tool cache included, so
+      every tool, dependency, and compiler output comes from its source. For
+      runs whose output is signed for a release (ci.yml `wasm` on the release
+      pull request): anyone who can push to or retarget that pull request can
+      write its cache scope.
+    default: "true"
+  wasi-sdk:
+    description: Download (or restore from cache) the WASI SDK and export WASI_SDK_PATH.
+    default: "false"
+  wasi-sdk-version:
+    description: WASI SDK major version. Single source of truth for every job.
+    default: "33"
+  wasi-sdk-sha256:
+    description: Checksum of the x86_64-linux WASI SDK tarball. Part of the cache key, so a version bump can never serve a stale SDK.
+    default: 0ba8b5bfaeb2adf3f29bab5841d76cf5318ab8e1642ea195f88baba1abd47bce
+  wasi-sdk-sha256-macos:
+    description: Checksum of the arm64-macos WASI SDK tarball, for the macOS platform leg.
+    default: 85c997a2665ead91673b5bb88b7d0df3fc8900df3bfa244f720d478187bbdc78
+  webapp-deps:
+    description: Run `npm ci` for the webapp package.
+    default: "false"
+  identify-data-cache:
+    description: >-
+      Restore (or build and save) the ROM identify packs the webapp build and
+      the Rust tests need, so a job does not re-download the Libretro and
+      OpenGood DAT archives every run.
+    default: "false"
+  emulatorjs-cache:
+    description: >-
+      Restore (or fetch and save) the pinned EmulatorJS core drop the webapp
+      build vendors, so a job does not re-download ~14 MB from the (flaky)
+      EmulatorJS CDN every run.
+    default: "false"
+  playwright:
+    description: Install Playwright browsers and their system dependencies.
+    default: "false"
+  playwright-browsers:
+    description: Space-separated Playwright browsers to install. Only the nightly matrix needs WebKit.
+    default: chromium
+
+runs:
+  using: composite
+  steps:
+    # clang/libclang-dev back bindgen under rom-weaver-containers' `regenerate-bindings` feature,
+    # which `--all-features` (clippy) turns on; without them it cannot resolve system headers
+    # ("'sys/stat.h' file not found"). Other builds use the checked-in libarchive bindings.
+    # cmake/ninja/pkg-config build the vendored C deps. Jobs that compile no
+    # Rust pass an empty list.
+    - name: Install system dependencies
+      if: inputs.apt-packages != ''
+      shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.apt-packages }}
+      run: |
+        node scripts/ci/install-system-dependencies.mjs
+
+    # A fixed CCACHE_DIR gives cache steps one path on every runner; mise config supplies its base-dir hashing.
+    - name: Configure ccache
+      if: inputs.ccache == 'true'
+      shell: bash
+      env:
+        CCACHE_MAXSIZE_INPUT: ${{ inputs.ccache-maxsize }}
+      run: |
+        {
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+          echo "CCACHE_MAXSIZE=$CCACHE_MAXSIZE_INPUT"
+        } >> "$GITHUB_ENV"
+
+    # Restore on every ref but save only from main after compilation.
+    # Prefix restores are safe because ccache keys objects by preprocessed source and compiler identity.
+    - name: Cache ccache objects
+      if: inputs.cache-restore == 'true' && (inputs.ccache == 'true' && inputs.cache-save == 'true' && github.ref == 'refs/heads/main')
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ccache-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        restore-keys: |
+          ccache-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore ccache objects
+      if: inputs.cache-restore == 'true' && (inputs.ccache == 'true' && !(inputs.cache-save == 'true' && github.ref == 'refs/heads/main'))
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ccache-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        restore-keys: |
+          ccache-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Configure sccache
+      if: inputs.sccache == 'true'
+      shell: bash
+      run: |
+        {
+          echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+          echo "SCCACHE_CACHE_SIZE=1G"
+        } >> "$GITHUB_ENV"
+
+    # Compiler results are content-addressed, so older generations can be restored safely.
+    - name: Cache sccache objects
+      if: inputs.cache-restore == 'true' && (inputs.sccache == 'true' && inputs.cache-save == 'true' && github.ref == 'refs/heads/main')
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/sccache
+        key: sccache-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        restore-keys: |
+          sccache-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore sccache objects
+      if: inputs.cache-restore == 'true' && (inputs.sccache == 'true' && !(inputs.cache-save == 'true' && github.ref == 'refs/heads/main'))
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/sccache
+        key: sccache-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        restore-keys: |
+          sccache-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+
+    # GITHUB_ENV gives every later `mise run` step the selected-tool restriction.
+    - name: Select mise tools
+      if: inputs.tools != ''
+      shell: bash
+      env:
+        WANTED: ${{ inputs.tools }}${{ inputs.ccache == 'true' && ' ccache' || '' }}${{ inputs.sccache == 'true' && ' sccache' || '' }}
+      run: node scripts/ci/select-mise-tools.mjs
+
+    - name: Install mise-pinned tools
+      uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      with:
+        # Since 2026.10.14, mise fails installs on tool options a backend does
+        # not read; bump deliberately after checking .config/mise.toml loads.
+        version: 2026.10.3
+        install: true
+        cache: ${{ inputs.cache-restore == 'true' }}
+
+    # ccache and sccache come from the mise install above. Reset restored
+    # counters so later statistics describe this job; cached objects remain.
+    - name: Zero ccache statistics
+      if: inputs.ccache == 'true'
+      shell: bash
+      run: ccache --zero-stats
+
+    - name: Zero sccache statistics
+      if: inputs.sccache == 'true'
+      shell: bash
+      run: sccache --zero-stats
+
+    # mise pins RUSTUP_TOOLCHAIN, so components MUST be added through `mise exec`.
+    - name: Install Rust components
+      if: inputs.rust-components != ''
+      shell: bash
+      run: mise exec -- rustup component add ${{ inputs.rust-components }}
+
+    - name: Install Rust targets
+      if: inputs.rust-targets != ''
+      shell: bash
+      run: mise exec -- rustup target add ${{ inputs.rust-targets }}
+
+    - name: Hash Cargo profiles
+      id: cargo-profile
+      if: inputs.cache-restore == 'true' && (inputs.cargo-cache == 'true')
+      uses: ./.github/actions/cargo-profile-hash
+
+    # Cargo artifacts avoid dependency builds; sccache can also reuse unchanged workspace crates.
+    - name: Cache cargo artifacts
+      if: inputs.cache-restore == 'true' && (inputs.cargo-cache == 'true')
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        key: profile-${{ steps.cargo-profile.outputs.hash }}${{ inputs.cargo-cache-key != '' && format('-{0}', inputs.cargo-cache-key) || '' }}
+        # Save failed jobs because the key covers the toolchain and Cargo.lock.
+        cache-on-failure: true
+        cache-targets: ${{ inputs.cargo-cache-targets }}
+        # Empty falls back to rust-cache's default, the root workspace.
+        workspaces: ${{ inputs.cargo-cache-workspaces }}
+        # Restore on every ref but save only from main to avoid branch-local cache waste.
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.cache-save == 'true' }}
+
+    # The SDK ships one archive per host platform; resolve which one this
+    # runner needs, and its checksum, once for the three steps below.
+    - name: Resolve WASI SDK platform
+      if: inputs.wasi-sdk == 'true'
+      id: wasi-sdk-platform
+      shell: bash
+      env:
+        SHA256_LINUX: ${{ inputs.wasi-sdk-sha256 }}
+        SHA256_MACOS: ${{ inputs.wasi-sdk-sha256-macos }}
+      run: |
+        case "$RUNNER_OS" in
+          Linux) slug=x86_64-linux; sha256="$SHA256_LINUX" ;;
+          macOS) slug=arm64-macos;  sha256="$SHA256_MACOS" ;;
+          *) echo "::error::no WASI SDK wiring for $RUNNER_OS"; exit 1 ;;
+        esac
+        {
+          echo "slug=$slug"
+          echo "sha256=$sha256"
+        } >> "$GITHUB_OUTPUT"
+
+    # Keyed on the pinned version + its checksum, so a version bump misses the
+    # cache by construction and never serves a stale SDK.
+    - name: Restore WASI SDK cache
+      if: inputs.cache-restore == 'true' && (inputs.wasi-sdk == 'true')
+      id: wasi-sdk-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/wasi-sdk-${{ inputs.wasi-sdk-version }}.0-${{ steps.wasi-sdk-platform.outputs.slug }}
+        key: wasi-sdk-${{ runner.os }}-${{ inputs.wasi-sdk-version }}-${{ steps.wasi-sdk-platform.outputs.sha256 }}
+
+    - name: Install WASI SDK
+      if: inputs.wasi-sdk == 'true' && steps.wasi-sdk-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        WASI_SDK_VERSION: ${{ inputs.wasi-sdk-version }}
+        WASI_SDK_SLUG: ${{ steps.wasi-sdk-platform.outputs.slug }}
+        WASI_SDK_SHA256: ${{ steps.wasi-sdk-platform.outputs.sha256 }}
+      run: |
+        curl --fail --location --show-error \
+          --output "$RUNNER_TEMP/wasi-sdk.tar.gz" \
+          "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION}/wasi-sdk-${WASI_SDK_VERSION}.0-${WASI_SDK_SLUG}.tar.gz"
+        # shasum rather than sha256sum: present on both the Ubuntu and macOS images.
+        echo "${WASI_SDK_SHA256}  $RUNNER_TEMP/wasi-sdk.tar.gz" | shasum -a 256 --check
+        tar --extract --gzip --file "$RUNNER_TEMP/wasi-sdk.tar.gz" --directory "$RUNNER_TEMP"
+
+    - name: Save WASI SDK cache
+      if: inputs.cache-restore == 'true' && (inputs.wasi-sdk == 'true' && inputs.cache-save == 'true' && steps.wasi-sdk-cache.outputs.cache-hit != 'true')
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/wasi-sdk-${{ inputs.wasi-sdk-version }}.0-${{ steps.wasi-sdk-platform.outputs.slug }}
+        key: wasi-sdk-${{ runner.os }}-${{ inputs.wasi-sdk-version }}-${{ steps.wasi-sdk-platform.outputs.sha256 }}
+
+    # Runs on both paths - a cache hit restores the tree but sets no env.
+    - name: Export WASI SDK path
+      if: inputs.wasi-sdk == 'true'
+      shell: bash
+      env:
+        WASI_SDK_VERSION: ${{ inputs.wasi-sdk-version }}
+        WASI_SDK_SLUG: ${{ steps.wasi-sdk-platform.outputs.slug }}
+      run: echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-${WASI_SDK_VERSION}.0-${WASI_SDK_SLUG}" >> "$GITHUB_ENV"
+
+    # Two exact pins, resolved once and used as cache keys below. node comes
+    # from mise (.config/mise.toml [tools] node) and decides what `npm ci` produces;
+    # playwright is pinned without a range in the webapp manifest and decides
+    # which browser builds `playwright install` would fetch.
+    - name: Resolve pinned tool versions
+      if: inputs.webapp-deps == 'true' || inputs.playwright == 'true' || inputs.identify-data-cache == 'true'
+      id: versions
+      shell: bash
+      env:
+        BROWSERS: ${{ inputs.playwright-browsers }}
+      run: |
+        {
+          echo "node=$(node --version)"
+          echo "playwright=$(jq -r '.devDependencies.playwright' packages/rom-weaver-webapp/package.json)"
+          # The nightly matrix passes a space-separated list; GitHub expressions
+          # have no string replace, so the key slug is built here instead.
+          echo "browsers=$(tr ' ' '-' <<< "$BROWSERS")"
+        } >> "$GITHUB_OUTPUT"
+
+    # Playwright's default registry is OS-dependent (`~/.cache/ms-playwright`
+    # on Linux, `~/Library/Caches/ms-playwright` on macOS), so the single cache
+    # path below only ever matched the Linux runners - the macOS WebKit job
+    # missed every time and re-downloaded the browser. Pinning the registry
+    # makes the path the same everywhere; it must be set before the install so
+    # the binaries land where the cache saves from.
+    - name: Pin Playwright browser registry
+      if: inputs.playwright == 'true'
+      shell: bash
+      run: echo "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" >> "$GITHUB_ENV"
+
+    # Cache the installed tree, not ~/.npm. The download cache only ever saved
+    # the fetch half - `npm ci` still wiped and repopulated node_modules on
+    # every run - while costing ~242 MB per lockfile revision, which made it
+    # the second-largest consumer of the 10 GiB budget after the Rust caches.
+    # The key covers exactly what determines the tree, so a hit means the
+    # install can be skipped outright rather than merely sped up.
+    - name: Restore webapp node_modules cache
+      if: inputs.cache-restore == 'true' && (inputs.webapp-deps == 'true')
+      id: node-modules-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: packages/rom-weaver-webapp/node_modules
+        key: node-modules-${{ runner.os }}-${{ steps.versions.outputs.node }}-${{ hashFiles('packages/rom-weaver-webapp/package-lock.json') }}
+
+    - name: Install package dependencies
+      if: inputs.webapp-deps == 'true' && steps.node-modules-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci --prefix packages/rom-weaver-webapp
+
+    - name: Save webapp node_modules cache
+      if: inputs.cache-restore == 'true' && (inputs.webapp-deps == 'true' && inputs.cache-save == 'true' && steps.node-modules-cache.outputs.cache-hit != 'true')
+      uses: actions/cache/save@v6
+      with:
+        path: packages/rom-weaver-webapp/node_modules
+        key: node-modules-${{ runner.os }}-${{ steps.versions.outputs.node }}-${{ hashFiles('packages/rom-weaver-webapp/package-lock.json') }}
+
+    # The repository root has its own dependencies, and `scripts/` reads them:
+    # the identify build extracts its source archives with node-tar, and `npm
+    # test` covers those scripts. The webapp build runs the identify build, so
+    # every job that installs the webapp package needs this tree too, whether or
+    # not it also restores the built packs. Lifecycle scripts stay off - nothing
+    # here has one worth running, and skipping them keeps the install ~1s.
+    - name: Restore root node_modules cache
+      if: inputs.cache-restore == 'true' && (inputs.webapp-deps == 'true' || inputs.identify-data-cache == 'true')
+      id: root-node-modules-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: node_modules
+        key: root-node-modules-${{ runner.os }}-${{ steps.versions.outputs.node }}-${{ hashFiles('package-lock.json') }}
+
+    - name: Install root dependencies
+      if: (inputs.webapp-deps == 'true' || inputs.identify-data-cache == 'true') && steps.root-node-modules-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci --ignore-scripts --no-audit --no-fund
+
+    - name: Save root node_modules cache
+      if: inputs.cache-restore == 'true' && ((inputs.webapp-deps == 'true' || inputs.identify-data-cache == 'true') && inputs.cache-save == 'true' && steps.root-node-modules-cache.outputs.cache-hit != 'true')
+      uses: actions/cache/save@v6
+      with:
+        path: node_modules
+        key: root-node-modules-${{ runner.os }}-${{ steps.versions.outputs.node }}-${{ hashFiles('package-lock.json') }}
+
+    # Browser binaries were the one download in this action that nothing
+    # cached: every webapp, coverage, and nightly run re-fetched them. The
+    # browser list is part of the key because the nightly matrix adds WebKit.
+    # restore-keys is safe here: on a partial hit `playwright install` below
+    # still runs, skips the browsers already present, and fetches only the
+    # changed ones.
+    - name: Restore Playwright browser cache
+      if: inputs.cache-restore == 'true' && (inputs.playwright == 'true')
+      id: playwright-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.versions.outputs.playwright }}-${{ steps.versions.outputs.browsers }}
+        restore-keys: |
+          playwright-${{ runner.os }}-
+
+    # The binaries restore from the cache; the apt-level libraries they link
+    # against live outside it, so a hit still has to run `install-deps`.
+    - name: Install browser test dependencies
+      if: inputs.playwright == 'true'
+      shell: bash
+      env:
+        BROWSERS: ${{ inputs.playwright-browsers }}
+        CACHED: ${{ steps.playwright-cache.outputs.cache-hit }}
+      run: |
+        read -ra browsers <<< "$BROWSERS"
+        if [ "$CACHED" = "true" ]; then
+          npm --prefix packages/rom-weaver-webapp exec playwright install-deps "${browsers[@]}"
+        else
+          npm --prefix packages/rom-weaver-webapp exec -- playwright install --with-deps "${browsers[@]}"
+        fi
+
+    - name: Save Playwright browser cache
+      if: inputs.cache-restore == 'true' && (inputs.playwright == 'true' && inputs.cache-save == 'true' && steps.playwright-cache.outputs.cache-hit != 'true')
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.versions.outputs.playwright }}-${{ steps.versions.outputs.browsers }}
+
+    # `.github/actions/identify-data` MUST stay the only definition of the
+    # identify cache key, so the webapp jobs that run on every push keep the
+    # one entry warm that the rarer Rust and Windows jobs read. A second key
+    # for the same 94 MB tree ages out under the 10 GB cache cap.
+    - name: Prepare identify data
+      if: inputs.identify-data-cache == 'true'
+      uses: ./.github/actions/identify-data
+      with:
+        cache-save: ${{ inputs.cache-save }}
+        cache-restore: ${{ inputs.cache-restore }}
+
+    # Keyed on the lock file, whose per-file SHA-256 list fully determines the
+    # tree; `ensure-emulatorjs.mjs` re-verifies every restored file against it,
+    # so a hit costs one hash pass and zero downloads.
+    - name: Restore EmulatorJS cache
+      if: inputs.cache-restore == 'true' && (inputs.emulatorjs-cache == 'true')
+      id: emulatorjs-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: packages/rom-weaver-webapp/vendor/emulatorjs/data
+        key: emulatorjs-${{ hashFiles('packages/rom-weaver-webapp/vendor/emulatorjs.lock.json') }}
+
+    - name: Fetch EmulatorJS drop
+      if: inputs.emulatorjs-cache == 'true' && steps.emulatorjs-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: node packages/rom-weaver-webapp/scripts/ensure-emulatorjs.mjs
+
+    - name: Save EmulatorJS cache
+      if: inputs.cache-restore == 'true' && (inputs.emulatorjs-cache == 'true' && inputs.cache-save == 'true' && steps.emulatorjs-cache.outputs.cache-hit != 'true')
+      uses: actions/cache/save@v6
+      with:
+        path: packages/rom-weaver-webapp/vendor/emulatorjs/data
+        key: emulatorjs-${{ hashFiles('packages/rom-weaver-webapp/vendor/emulatorjs.lock.json') }}

@@ -1,0 +1,202 @@
+/* 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh */
+/* ═══ phone layout ═══ */
+@media (max-width: 720px), (max-width: 860px) and (max-height: 520px) {
+  .rw-app {
+    --ctl: 48px;
+    --mobile-input-head-h: 38px;
+    /* Includes the first-weave action below the hero so the empty bench still
+       occupies one phone viewport. */
+    --hero-chrome: calc(
+      var(--mobile-input-head-h) +
+      217px +
+      var(--safe-t) +
+      var(--safe-b) +
+      var(--pwa-top-gap) +
+      var(--pwa-footer-reserve)
+    );
+    /* The joined checksum footer: label, then a 40px input row. */
+    --hero-search-h: 116px;
+    /* Height the phone hero gives back so the drop zone stays a target, not a
+       page. */
+    --hero-trim: 180px;
+  }
+
+  /* Enough scroll room below the form that the last card (the run/progress/
+     download slot) clears the mobile browser's collapsing bottom toolbar - it
+     overlaps the bottom of the viewport, so at max scroll the final card would
+     otherwise stay hidden behind it. */
+  .rw-app .workflow-body {
+    padding-block-end: max(96px, env(safe-area-inset-bottom, 0px) + 72px);
+  }
+  /* An empty bench has no last card to clear, so the reserve is pure dead
+     height - and it was exactly what pushed the footer under the fold on a
+     phone's first paint. The hero already budgets `--hero-chrome` for the rest
+     of the page, footer included. */
+  .rw-app .workflow-body:has(.step.is-input.is-empty) {
+    padding-block-end: 0;
+  }
+
+  /* the sun/moon pair still shares one grid cell so they can cross-morph */
+  .rw-app .tool .ico-sun,
+  .rw-app .tool .ico-moon {
+    grid-area: 1 / 1;
+  }
+
+  .rw-app .step.is-input.is-empty:has(> .step-body > .identify-search--hero) .drop.hero {
+    min-height: max(260px, calc(100vh - var(--hero-chrome) - var(--hero-search-h) - var(--hero-trim)));
+  }
+
+  .rw-app .sample-tutorial-start-chip {
+    gap: 3px;
+    padding-inline: 1px;
+    font-size: var(--hero-help-font, 0.82rem);
+    white-space: nowrap;
+  }
+  /* The phone help row has no room to spare, but the caret stays: it is
+     what says the link opens a menu. It scales with the row's text. */
+  .rw-app .sample-tutorial-start-caret {
+    width: 1.15em;
+    height: 1.15em;
+  }
+  .rw-app .sample-tutorial-start-knot {
+    width: 0.6em;
+    height: 0.6em;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--thread) 22%, transparent);
+  }
+  /* 16px is the iOS floor: a smaller focused input makes Safari zoom the page
+     and leave it clipped on the right. */
+  .rw-app .identify-search-input {
+    height: 40px;
+    font-size: 16px;
+  }
+  /* The keyboard covers everything under the focused box, so on a phone the
+     answer lists above it: results head, list, then the "more" button, all
+     ahead of the label and row. Status and error keep their place under the
+     row; use-keep-input-visible.ts scrolls them clear of the keyboard. The
+     form is a wrapping flex row, so order alone moves them. The accepted
+     cost: tab order still follows the DOM, so focus leaves the box for the
+     list above it. */
+  .rw-app .identify-search-results-head {
+    order: -3;
+  }
+  .rw-app .identify-search-results {
+    order: -2;
+  }
+  .rw-app .identify-search-more {
+    flex-basis: 100%;
+    order: -1;
+  }
+
+  .rw-app .info-btn::after {
+    inset: auto;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+
+  /* Every workflow stage, including the empty input hero, stays in one
+     in-flow mobile rail. File and patch cards keep their own framing. */
+  .rw-app .panel.workflow .step {
+    width: 100%;
+    margin: 8px 0;
+    overflow: visible;
+  }
+  /* the margin above pushes step 1 down; reset rides that row, so it follows */
+  .rw-app .panel.workflow {
+    --step-lead: 8px;
+  }
+  /* The last stage keeps the scroll room webapp-modals.css gives it - this layer
+     is later, so a blanket `padding-block-end: 0` here would erase it. */
+  .rw-app .panel.workflow .step:not(:last-child) {
+    padding-block-end: 0;
+  }
+
+  .rw-app .panel.workflow .swap-row + .step {
+    margin-block-start: 0;
+  }
+
+  .rw-app .panel.workflow .step > .step-body {
+    padding: 7px 0 0;
+  }
+
+  .rw-app .panel.workflow .step .card,
+  .rw-app .panel.workflow .step .drop,
+  .rw-app .panel.workflow .step .needs-input {
+    width: 100%;
+    margin-inline: 0;
+  }
+
+  .rw-app .unified-drop-step > .step-head > .step-head-action {
+    position: absolute;
+    inset: 50% 0 auto;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    height: 48px;
+    padding: 0;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: inherit;
+    transform: translateY(-50%);
+  }
+
+  .rw-app .unified-drop-step > .step-head > .step-head-action:focus-visible {
+    outline: 2px solid var(--thread-text);
+    outline-offset: -3px;
+  }
+
+  .rw-app .unified-drop-step > .step-head > .step-head-action:disabled {
+    cursor: default;
+  }
+  .rw-app .unified-drop-step > .step-head:has(> .step-head-action) > .step-num,
+  .rw-app .unified-drop-step > .step-head:has(> .step-head-action) > .step-title,
+  .rw-app .unified-drop-step > .step-head:has(> .step-head-action) > .step-meta {
+    position: relative;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  .rw-app .unified-drop-step > .step-head > :is(.info, .step-head-buttons) {
+    position: relative;
+    z-index: 2;
+  }
+
+  .rw-app .step-head .info-btn {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* Below the title rather than beside it - the head has no width left to share. */
+  .rw-app .changelog-update-head {
+    display: block;
+  }
+  .rw-app .changelog-update-head .changelog-head-meta {
+    justify-content: space-between;
+  }
+  .rw-app .changelog-actions .btn {
+    width: 100%;
+    height: 44px;
+    padding-inline: 10px;
+  }
+}
+
+/* "Review output" floats just above the phone dock while a long patch list has
+   pushed the Apply button off the screen; its component only renders it while
+   the dock is up, and the min-width rule is a backstop for the desktop rail.
+   It sits under the dock (1000) and the menu sheet's scrim (999), which cover it. */
+.rw-app .btn.review-output {
+  position: fixed;
+  inset-block-end: calc(var(--dock-h) + var(--sp-s));
+  inset-inline-end: max(var(--sp-m), var(--safe-r));
+  z-index: 998;
+  min-height: 44px;
+  box-shadow: var(--overlay-shadow);
+}
+@media (min-width: 1000px) {
+  .rw-app .btn.review-output {
+    display: none;
+  }
+}

@@ -1,0 +1,31 @@
+/* 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh */
+/**
+ * Declare all layers before deferred styles load; for normal declarations, layer order takes priority over specificity.
+ * New files MUST join the appropriate existing layer so they preserve component overrides checked by lint:css-layers.
+ */
+@layer style, foundation, drawers, controls, readouts, docs, overrides;
+
+@import "../style.css" layer(style);
+@import "./tokens.css" layer(foundation);
+@import "./accent-values.css" layer(foundation);
+@import "./accents.css" layer(foundation);
+@import "./base.css" layer(foundation);
+@import "./masthead.css" layer(foundation);
+@import "./find.css" layer(foundation);
+@import "./banners.css" layer(foundation);
+@import "./workbench.css" layer(foundation);
+@import "./home.css" layer(foundation);
+@import "./not-found.css" layer(foundation);
+@import "./dropzone.css" layer(foundation);
+@import "./file-cards.css" layer(foundation);
+@import "./inline-help.css" layer(foundation);
+@import "./notices.css" layer(controls);
+@import "./fields.css" layer(controls);
+@import "./buttons.css" layer(controls);
+@import "./related-strip.css" layer(readouts);
+@import "./keyframes.css" layer(overrides);
+@import "./responsive.css" layer(overrides);
+/* Misnamed but render-critical: carries the wide-screen `.app` layout and workflow step
+   rails alongside its modal styles - deferring it reflows the page (see deferred.css). */
+@import "./webapp-modals.css" layer(overrides);
+@import "./phone-dock.css" layer(overrides);

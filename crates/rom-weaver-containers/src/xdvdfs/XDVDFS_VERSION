@@ -1,0 +1,12 @@
+source: https://static.crates.io/crates/xdvdfs/xdvdfs-0.8.3.crate
+version: 0.8.3
+checksum: 1777c1ccae32a2185ac98adae015aed3fb06242084b5e7f8b08a811fe0e7b936
+manifest: crates/rom-weaver-containers/vendor-patches/xdvdfs/manifest.json
+refresh: node scripts/vendor-dependencies.mjs refresh xdvdfs
+check: node scripts/vendor-dependencies.mjs check xdvdfs
+
+The manifest pins the published archive and records directory-cycle safety guards,
+the disabled remap module (equivalent to upstream PR #189 with remap off), and
+workspace module integration. The published archive contains no license file, so
+the existing LICENSE and this marker are explicitly preserved during refresh.
+The queue reproduces the committed source exactly without changing crate version.
